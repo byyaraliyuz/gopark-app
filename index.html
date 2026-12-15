@@ -12,6 +12,9 @@
         body { margin: 0; padding: 0; background-color: #09090b; color: #fff; font-family: sans-serif; }
         #map { width: 100vw; height: 100vh; position: absolute; top: 0; left: 0; z-index: 1; }
         .leaflet-control-attribution { display: none !important; }
+        .dark-labels-layer img {
+            filter: brightness(1.65) contrast(1.35) drop-shadow(0 0 2px rgba(0, 0, 0, 0.95));
+        }
     </style>
 </head>
 <body class="overflow-hidden">
@@ -101,6 +104,9 @@
         let isDarkMap = true;
 
         var map = L.map('map', { zoomControl: false }).setView(userCoords, 17);
+        map.createPane('darkLabelsPane');
+        map.getPane('darkLabelsPane').classList.add('dark-labels-layer');
+        map.getPane('darkLabelsPane').style.zIndex = 410;
 
         const darkBaseLayer = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}', {
             maxZoom: 19,
@@ -109,8 +115,11 @@
 
         const darkLabelLayer = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}', {
             maxZoom: 19,
-            maxNativeZoom: 16
+            maxNativeZoom: 16,
+            pane: 'darkLabelsPane'
         });
+
+        const darkGroup = L.layerGroup([darkBaseLayer, darkLabelLayer]);
 
         const lightTileLayer = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}', {
             maxZoom: 19,
@@ -120,12 +129,10 @@
         function applyMapTheme() {
             if (isDarkMap) {
                 map.removeLayer(lightTileLayer);
-                darkBaseLayer.addTo(map);
-                darkLabelLayer.addTo(map);
+                darkGroup.addTo(map);
                 document.getElementById('themeToggleBtn').innerText = '🌙 Koyu';
             } else {
-                map.removeLayer(darkBaseLayer);
-                map.removeLayer(darkLabelLayer);
+                map.removeLayer(darkGroup);
                 lightTileLayer.addTo(map);
                 document.getElementById('themeToggleBtn').innerText = '☀️ Gündüz';
             }
