@@ -12,9 +12,6 @@
         body { margin: 0; padding: 0; background-color: #09090b; color: #fff; font-family: sans-serif; }
         #map { width: 100vw; height: 100vh; position: absolute; top: 0; left: 0; z-index: 1; }
         .leaflet-control-attribution { display: none !important; }
-        .dark-labels-layer img {
-            filter: brightness(1.65) contrast(1.35) drop-shadow(0 0 2px rgba(0, 0, 0, 0.95));
-        }
     </style>
 </head>
 <body class="overflow-hidden">
@@ -86,8 +83,12 @@
         </div>
     </div>
 
-    <!-- Sağ Alt Park Modu Butonu -->
-    <div class="absolute bottom-6 right-6 z-20">
+    <!-- Sağ Alt Odak Ok Tuşu ve Park Modu Butonu -->
+    <div class="absolute bottom-6 right-6 z-20 flex flex-col items-end gap-2.5">
+        <button id="navArrowBtn" onclick="focusAndZoomToUser()" title="Konuma Odaklan ve Yakınlaş" aria-label="Konuma Odaklan ve Yakınlaş" class="w-12 h-12 rounded-full bg-zinc-900/95 hover:bg-zinc-800 text-sky-400 border border-white/20 shadow-2xl flex items-center justify-center text-xl font-bold active:scale-95 transition-all">
+            ➤
+        </button>
+
         <button id="parkModeBtn" onclick="toggleParkMode()" class="bg-zinc-900/95 hover:bg-zinc-800 text-white px-5 py-3.5 rounded-full shadow-2xl border border-white/20 flex items-center gap-3 active:scale-95 transition-all">
             <div id="parkModeIndicator" class="w-3.5 h-3.5 rounded-full bg-amber-400"></div>
             <span id="parkModeText" class="font-bold text-sm tracking-wide">PARK ARA</span>
@@ -101,25 +102,14 @@
         let userCoords = [41.0082, 28.9784];
         let hasRealGPS = false;
         let selectedSlot = null;
-        let isDarkMap = true;
+        let isDarkMap = false;
 
         var map = L.map('map', { zoomControl: false }).setView(userCoords, 17);
-        map.createPane('darkLabelsPane');
-        map.getPane('darkLabelsPane').classList.add('dark-labels-layer');
-        map.getPane('darkLabelsPane').style.zIndex = 410;
 
         const darkBaseLayer = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}', {
             maxZoom: 19,
             maxNativeZoom: 16
         });
-
-        const darkLabelLayer = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}', {
-            maxZoom: 19,
-            maxNativeZoom: 16,
-            pane: 'darkLabelsPane'
-        });
-
-        const darkGroup = L.layerGroup([darkBaseLayer, darkLabelLayer]);
 
         const lightTileLayer = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}', {
             maxZoom: 19,
@@ -129,10 +119,10 @@
         function applyMapTheme() {
             if (isDarkMap) {
                 map.removeLayer(lightTileLayer);
-                darkGroup.addTo(map);
+                darkBaseLayer.addTo(map);
                 document.getElementById('themeToggleBtn').innerText = '🌙 Koyu';
             } else {
-                map.removeLayer(darkGroup);
+                map.removeLayer(darkBaseLayer);
                 lightTileLayer.addTo(map);
                 document.getElementById('themeToggleBtn').innerText = '☀️ Gündüz';
             }
@@ -222,12 +212,17 @@
 
         startGPSTracking();
 
-        function centerOnUser() {
+        function focusAndZoomToUser() {
             if (!hasRealGPS) {
                 startGPSTracking();
             }
-            map.setView(userCoords, 18);
-            showToast("🎯 Mevcut konuma odaklanıldı.", "green");
+            const nextZoom = Math.max(map.getZoom(), 18);
+            map.flyTo(userCoords, nextZoom, { duration: 0.6 });
+            showToast("➤ Konumuna odaklanıldı ve yakınlaştırıldı.", "green");
+        }
+
+        function centerOnUser() {
+            focusAndZoomToUser();
         }
 
         socket.on('park_slots_updated', (incomingSlots) => {
