@@ -101,10 +101,34 @@
         }).addTo(map);
 
         let isParkModeActive = false;
+        let serverSlots = [];
+        let demoSlots = [];
         let activeSlots = [];
         let markersLayer = L.layerGroup().addTo(map);
         let routeLine = null;
         let userMarker = null;
+
+        function generateNearbyDemoSlots() {
+            const offsets = [
+                { id: 'demo-1', dLat: 0.0011, dLng: 0.0014, minutes: 1, confidence: '%97' },
+                { id: 'demo-2', dLat: -0.0013, dLng: 0.0010, minutes: 2, confidence: '%94' },
+                { id: 'demo-3', dLat: 0.0008, dLng: -0.0016, minutes: 4, confidence: '%91' }
+            ];
+            return offsets.map(o => ({
+                id: o.id,
+                lat: userCoords[0] + o.dLat,
+                lng: userCoords[1] + o.dLng,
+                minutes: o.minutes,
+                confidence: o.confidence,
+                isDemo: true
+            }));
+        }
+
+        function syncActiveSlots() {
+            activeSlots = isParkModeActive ? [...demoSlots, ...serverSlots] : [...serverSlots];
+            updateCount();
+            renderSlots();
+        }
 
         function startGPSTracking() {
             if (!("geolocation" in navigator)) {
@@ -160,9 +184,9 @@
             showToast("🎯 Mevcut konuma odaklanıldı.", "green");
         }
 
-        socket.on('park_slots_updated', (serverSlots) => {
+        socket.on('park_slots_updated', (incomingSlots) => {
             const now = Date.now();
-            activeSlots = serverSlots.map(slot => {
+            serverSlots = incomingSlots.map(slot => {
                 const diffMs = now - slot.timestamp;
                 const minutes = Math.floor(diffMs / 60000);
                 return {
@@ -170,11 +194,11 @@
                     lat: slot.lat,
                     lng: slot.lng,
                     minutes: minutes < 0 ? 0 : minutes,
-                    confidence: slot.confidence
+                    confidence: slot.confidence,
+                    isDemo: false
                 };
             });
-            updateCount();
-            renderSlots();
+            syncActiveSlots();
         });
 
         function toggleParkMode() {
@@ -184,17 +208,19 @@
             const btn = document.getElementById('parkModeBtn');
 
             if (isParkModeActive) {
+                demoSlots = generateNearbyDemoSlots();
                 indicator.className = "w-3.5 h-3.5 rounded-full bg-green-500 shadow-[0_0_15px_rgba(34,197,94,0.9)] animate-pulse";
                 text.innerText = "PARK MODU AÇIK";
                 btn.className = "bg-green-950/95 hover:bg-green-900 text-white px-5 py-3.5 rounded-full shadow-2xl border border-green-500/40 flex items-center gap-3 transition-all";
-                speakAlert("Park modu aktif. Çevredeki boş cepler taranıyor.");
+                speakAlert("Park modu aktif. Çevredeki boş cepler gösteriliyor.");
             } else {
+                demoSlots = [];
                 indicator.className = "w-3.5 h-3.5 rounded-full bg-amber-400";
                 text.innerText = "PARK ARA";
                 btn.className = "bg-zinc-900/95 hover:bg-zinc-800 text-white px-5 py-3.5 rounded-full shadow-2xl border border-white/20 flex items-center gap-3 transition-all";
                 closeRouteCard();
             }
-            renderSlots();
+            syncActiveSlots();
         }
 
         function simulateDeparture(isCleanGPS) {
