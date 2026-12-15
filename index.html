@@ -79,38 +79,25 @@
         </div>
     </div>
 
-    <!-- Aktif Rota / Navigasyon Üst Küçük Durum Çubuğu -->
-    <div id="activeRouteBar" class="fixed top-0 left-0 right-0 z-30 p-2.5 max-w-xl mx-auto hidden">
-        <div class="bg-emerald-950/95 backdrop-blur-md border border-emerald-400/40 rounded-2xl px-3.5 py-2.5 shadow-2xl flex items-center justify-between gap-2">
-            <div class="min-w-0">
-                <p id="activeRouteTitle" class="text-xs font-bold text-emerald-300 truncate">Rota Aktif</p>
-                <p id="activeRouteSub" class="text-[11px] text-emerald-100/80 truncate">Mesafe hesaplanıyor...</p>
-            </div>
-            <button onclick="finishRoute()" class="shrink-0 bg-red-600 hover:bg-red-500 active:scale-95 text-white text-xs font-bold px-3.5 py-2 rounded-xl shadow">
-                Bitir
-            </button>
-        </div>
-    </div>
-
-    <!-- Sağ Dikey Kontrol Sütunu: +, −, Ok Tuşu, Trafik Tabelası (P) -->
-    <div class="fixed right-3.5 top-1/2 -translate-y-1/2 z-20 flex flex-col items-center gap-2.5">
+    <!-- Sağ Dikey Kontrol Sütunu: +, −, (boşluk), Ok Tuşu, (boşluk), Trafik Tabelası (P) -->
+    <div class="fixed right-3.5 top-1/2 -translate-y-1/2 z-20 flex flex-col items-center">
         <button onclick="map.zoomIn()" aria-label="Yakınlaştır" class="w-11 h-11 rounded-2xl bg-zinc-900/95 hover:bg-zinc-800 active:scale-95 border border-white/15 shadow-xl text-base font-bold flex items-center justify-center">
             +
         </button>
-        <button onclick="map.zoomOut()" aria-label="Uzaklaştır" class="w-11 h-11 rounded-2xl bg-zinc-900/95 hover:bg-zinc-800 active:scale-95 border border-white/15 shadow-xl text-base font-bold flex items-center justify-center">
+        <button onclick="map.zoomOut()" aria-label="Uzaklaştır" class="mt-2 w-11 h-11 rounded-2xl bg-zinc-900/95 hover:bg-zinc-800 active:scale-95 border border-white/15 shadow-xl text-base font-bold flex items-center justify-center">
             −
         </button>
 
-        <!-- Kalın Hatlı Yukarı Ok Tuşu -->
-        <button id="navArrowBtn" onclick="focusAndZoomToUser()" title="Konuma Yakınlaş" aria-label="Konuma Yakınlaş" class="w-11 h-11 rounded-full bg-zinc-900/95 hover:bg-zinc-800 text-sky-400 border border-white/20 shadow-2xl flex items-center justify-center active:scale-95 transition-all">
+        <!-- Kalın Hatlı Yukarı Ok Tuşu (aralık bırakılmış) -->
+        <button id="navArrowBtn" onclick="focusAndZoomToUser()" title="Konuma Yakınlaş" aria-label="Konuma Yakınlaş" class="mt-5 w-11 h-11 rounded-full bg-zinc-900/95 hover:bg-zinc-800 text-sky-400 border border-white/20 shadow-2xl flex items-center justify-center active:scale-95 transition-all">
             <span class="-rotate-90 text-xl font-black leading-none select-none">➤</span>
         </button>
 
-        <!-- Trafik Tabelası Tarzı Park Modu Butonu -->
-        <button id="parkModeBtn" onclick="toggleParkMode()" aria-label="Park Modu" class="flex flex-col items-center gap-1 active:scale-95 transition-all select-none">
-            <div id="parkSignCircle" class="relative w-12 h-12 rounded-full bg-zinc-900/95 border-2 border-amber-400 shadow-2xl flex items-center justify-center overflow-hidden transition-all">
-                <span id="parkSignLetter" class="text-lg font-black text-amber-400 leading-none">P</span>
-                <span id="parkSignSlash" class="absolute w-11 h-[3px] bg-red-500 -rotate-45 rounded-full shadow"></span>
+        <!-- Trafik Tabelası Tarzı Park Modu Butonu (aralık bırakılmış, büyük P) -->
+        <button id="parkModeBtn" onclick="toggleParkMode()" aria-label="Park Modu" class="mt-5 flex flex-col items-center gap-1 active:scale-95 transition-all select-none">
+            <div id="parkSignCircle" class="relative w-14 h-14 rounded-full bg-zinc-900/95 border-2 border-amber-400 shadow-2xl flex items-center justify-center overflow-hidden transition-all">
+                <span id="parkSignLetter" class="text-3xl font-black text-amber-400 leading-none">P</span>
+                <span id="parkSignSlash" class="absolute w-14 h-[3.5px] bg-red-500 -rotate-45 rounded-full shadow"></span>
             </div>
             <span id="parkSignCaption" class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-zinc-900/95 text-gray-200 border border-white/15 shadow">
                 Park Modu
@@ -118,31 +105,31 @@
         </button>
     </div>
 
-    <!-- Alt Bölge: Seçili Nokta Kartı + Arama Kutusu -->
+    <!-- Alt Bölge: Seçili Adres/Rota Kartı + Arama Kutusu -->
     <div class="fixed bottom-0 left-0 right-0 z-20 p-2.5 flex flex-col gap-2 max-w-xl mx-auto pointer-events-none">
-        <!-- Seçili Adres veya Park Yeri Kartı (Sadece Başla / Bitir) -->
+        <!-- Seçili Adres veya Park Yeri Kartı (Altta Kalır) -->
         <div id="routeCard" class="pointer-events-auto bg-zinc-900/95 backdrop-blur-md border border-white/15 p-3.5 rounded-3xl shadow-2xl hidden">
             <div class="flex items-center justify-between gap-2">
                 <div class="min-w-0">
                     <h3 id="cardTitle" class="font-bold text-sm text-white truncate">Seçili Konum</h3>
                     <p id="cardSub" class="text-xs text-emerald-400 truncate">Mesafe hesaplanıyor...</p>
                 </div>
-                <button onclick="finishRoute()" class="text-xs font-bold text-gray-300 hover:text-white bg-zinc-800 px-2.5 py-1.5 rounded-xl border border-white/10 shrink-0">
+                <button onclick="finishRoute()" class="text-xs font-bold text-white hover:bg-red-500 bg-red-600 px-3 py-1.5 rounded-xl shadow shrink-0">
                     Bitir
                 </button>
             </div>
-            <div class="mt-3">
+            <div id="cardStartRow" class="mt-3">
                 <button id="cardStartBtn" onclick="startSelectedRoute()" class="w-full bg-emerald-600 hover:bg-emerald-500 active:scale-95 py-3 rounded-2xl font-extrabold text-xs text-white shadow-lg flex items-center justify-center gap-1.5 transition">
                     ▶ Başla
                 </button>
             </div>
         </div>
 
-        <!-- Arama Sonuçları Listesi (Yukarı Açılır) -->
+        <!-- Arama Sonuçları Listesi -->
         <div id="searchResultsBox" class="pointer-events-auto bg-zinc-900/95 backdrop-blur-md rounded-2xl border border-white/15 shadow-2xl max-h-44 overflow-y-auto hidden divide-y divide-white/10"></div>
 
-        <!-- Alt Arama ve Sesli Komut Çubuğu -->
-        <div class="pointer-events-auto bg-zinc-900/95 backdrop-blur-md p-2 rounded-2xl border border-white/15 shadow-2xl flex items-center gap-1.5">
+        <!-- Alt Arama ve Sesli Komut Çubuğu (Başla dendiğinde gizlenir, Bitir dendiğinde gelir) -->
+        <div id="searchBarContainer" class="pointer-events-auto bg-zinc-900/95 backdrop-blur-md p-2 rounded-2xl border border-white/15 shadow-2xl flex items-center gap-1.5">
             <input
                 id="searchInput"
                 type="text"
@@ -319,7 +306,7 @@
                     if (isRouteStarted && selectedPoint) {
                         const distM = Math.round(map.distance(userCoords, [selectedPoint.lat, selectedPoint.lng]));
                         const etaMin = Math.max(1, Math.ceil(distM / 250));
-                        document.getElementById('activeRouteSub').innerText = `Kalan: ${distM} m • ~${etaMin} dk`;
+                        document.getElementById('cardSub').innerText = `Kalan: ${distM} m • ~${etaMin} dk`;
                     }
                 },
                 (err) => {
@@ -360,14 +347,14 @@
             const caption = document.getElementById('parkSignCaption');
 
             if (isParkModeActive) {
-                circle.className = "relative w-12 h-12 rounded-full bg-emerald-950/95 border-2 border-emerald-400 shadow-2xl flex items-center justify-center overflow-hidden transition-all";
-                letter.className = "text-lg font-black text-emerald-300 leading-none";
+                circle.className = "relative w-14 h-14 rounded-full bg-emerald-950/95 border-2 border-emerald-400 shadow-2xl flex items-center justify-center overflow-hidden transition-all";
+                letter.className = "text-3xl font-black text-emerald-300 leading-none";
                 slash.classList.add('hidden');
                 caption.innerText = "Park Modu";
                 caption.className = "text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-950/95 text-emerald-300 border border-emerald-400/40 shadow";
             } else {
-                circle.className = "relative w-12 h-12 rounded-full bg-zinc-900/95 border-2 border-amber-400 shadow-2xl flex items-center justify-center overflow-hidden transition-all";
-                letter.className = "text-lg font-black text-amber-400 leading-none";
+                circle.className = "relative w-14 h-14 rounded-full bg-zinc-900/95 border-2 border-amber-400 shadow-2xl flex items-center justify-center overflow-hidden transition-all";
+                letter.className = "text-3xl font-black text-amber-400 leading-none";
                 slash.classList.remove('hidden');
                 caption.innerText = "Park Modu";
                 caption.className = "text-[10px] font-bold px-2 py-0.5 rounded-full bg-zinc-900/95 text-gray-300 border border-white/15 shadow";
@@ -557,7 +544,6 @@
             if (altRouteLine) { map.removeLayer(altRouteLine); altRouteLine = null; }
         }
 
-        // Rota belirlendiğinde önce tüm rotayı (varsa alternatif yollarla) ekranda gösterir
         function previewPointAndRoute(point) {
             selectedPoint = point;
             isRouteStarted = false;
@@ -584,6 +570,7 @@
             const distM = Math.round(map.distance(userCoords, [point.lat, point.lng]));
             document.getElementById('cardTitle').innerText = point.title;
             document.getElementById('cardSub').innerText = `${distM} m • ${point.sub}`;
+            document.getElementById('cardStartRow').classList.remove('hidden');
             document.getElementById('routeCard').classList.remove('hidden');
 
             const url = `https://router.project-osrm.org/route/v1/driving/${userCoords[1]},${userCoords[0]};${point.lng},${point.lat}?overview=full&geometries=geojson&alternatives=true`;
@@ -609,25 +596,23 @@
                 .catch(() => showToast("⚠️ Rota çizilemedi.", "red"));
         }
 
-        // "Başla" dendiğinde harita yakınlaşır ve aktif rota moduna geçer
         function startSelectedRoute() {
             if (!selectedPoint) return;
             isRouteStarted = true;
 
-            document.getElementById('routeCard').classList.add('hidden');
-            document.getElementById('topStatusHeader').classList.add('hidden');
-            document.getElementById('activeRouteBar').classList.remove('hidden');
+            // Başla butonu ve arama çubuğu gizlenir; adres/rota kartı altta Bitir ile kalır
+            document.getElementById('cardStartRow').classList.add('hidden');
+            document.getElementById('searchBarContainer').classList.add('hidden');
+            document.getElementById('searchResultsBox').classList.add('hidden');
 
             const distM = Math.round(map.distance(userCoords, [selectedPoint.lat, selectedPoint.lng]));
             const etaMin = Math.max(1, Math.ceil(distM / 250));
-            document.getElementById('activeRouteTitle').innerText = `▶ ${selectedPoint.title}`;
-            document.getElementById('activeRouteSub').innerText = `Kalan: ${distM} m • ~${etaMin} dk`;
+            document.getElementById('cardSub').innerText = `Kalan: ${distM} m • ~${etaMin} dk`;
 
             map.flyTo(userCoords, 19, { duration: 0.6 });
             speakAlert("Rota başlatıldı.");
         }
 
-        // Seçili rotayı iptal edip kapatma
         function finishRoute() {
             isRouteStarted = false;
             selectedPoint = null;
@@ -637,8 +622,8 @@
                 destinationMarker = null;
             }
             document.getElementById('routeCard').classList.add('hidden');
-            document.getElementById('activeRouteBar').classList.add('hidden');
-            document.getElementById('topStatusHeader').classList.remove('hidden');
+            document.getElementById('cardStartRow').classList.remove('hidden');
+            document.getElementById('searchBarContainer').classList.remove('hidden');
         }
 
         function updateCount() {
