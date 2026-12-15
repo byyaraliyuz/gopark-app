@@ -102,7 +102,12 @@
 
         var map = L.map('map', { zoomControl: false }).setView(userCoords, 17);
 
-        const darkTileLayer = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}', {
+        const darkBaseLayer = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}', {
+            maxZoom: 19,
+            maxNativeZoom: 16
+        });
+
+        const darkLabelLayer = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}', {
             maxZoom: 19,
             maxNativeZoom: 16
         });
@@ -112,13 +117,25 @@
             maxNativeZoom: 18
         });
 
-        let currentTileLayer = darkTileLayer.addTo(map);
+        function applyMapTheme() {
+            if (isDarkMap) {
+                map.removeLayer(lightTileLayer);
+                darkBaseLayer.addTo(map);
+                darkLabelLayer.addTo(map);
+                document.getElementById('themeToggleBtn').innerText = '🌙 Koyu';
+            } else {
+                map.removeLayer(darkBaseLayer);
+                map.removeLayer(darkLabelLayer);
+                lightTileLayer.addTo(map);
+                document.getElementById('themeToggleBtn').innerText = '☀️ Gündüz';
+            }
+        }
+
+        applyMapTheme();
 
         function toggleMapTheme() {
-            map.removeLayer(currentTileLayer);
             isDarkMap = !isDarkMap;
-            currentTileLayer = isDarkMap ? darkTileLayer.addTo(map) : lightTileLayer.addTo(map);
-            document.getElementById('themeToggleBtn').innerText = isDarkMap ? '🌙 Koyu' : '☀️ Gündüz';
+            applyMapTheme();
         }
 
         let isParkModeActive = false;
