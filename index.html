@@ -3,13 +3,10 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <title>GoPark - Akıllı Park Asistanı MVP</title>
-    <!-- Leaflet Harita CSS & JS -->
+    <title>GoPark - Akıllı Park Asistanı</title>
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
     <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-    <!-- Socket.io Canlı İletişim Kütüphanesi -->
     <script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
-    <!-- Tailwind CSS -->
     <script src="https://cdn.tailwindcss.com"></script>
     <style>
         body { margin: 0; padding: 0; background-color: #121212; color: #fff; font-family: sans-serif; }
@@ -21,51 +18,52 @@
 
     <div id="map"></div>
 
-    <!-- Üst Kontrol Paneli -->
     <div class="absolute top-3 left-3 right-3 z-20 flex flex-col gap-2">
         <div class="bg-zinc-900/90 backdrop-blur-md p-3 rounded-2xl border border-white/10 shadow-2xl flex justify-between items-center">
             <div>
                 <h1 class="font-bold text-sm text-green-400 flex items-center gap-1.5">
-                    <span class="w-2.5 h-2.5 rounded-full bg-green-500 animate-pulse"></span> GOPARK CLOUD v0.3
+                    <span class="w-2.5 h-2.5 rounded-full bg-green-500 animate-pulse"></span> GOPARK NAVİ v0.4
                 </h1>
-                <p class="text-xs text-gray-400">Aktif Bulut Cepleri: <span id="slotCount" class="text-white font-bold">0</span></p>
+                <p class="text-xs text-gray-400">Aktif Cepler: <span id="slotCount" class="text-white font-bold">0</span> • <span id="gpsStatus" class="text-amber-400">GPS Aranıyor...</span></p>
             </div>
-            <button onclick="speakAlert('GoPark bulut aktif. Sürüş modu devrede.')" class="bg-zinc-800 hover:bg-zinc-700 px-3 py-2 rounded-xl text-xs font-medium border border-white/10">
-                🔊 Ses Testi
+            <button onclick="centerOnUser()" class="bg-zinc-800 hover:bg-zinc-700 px-3 py-2 rounded-xl text-xs font-medium border border-white/10">
+                🎯 Konumum
             </button>
         </div>
 
-        <!-- Simülasyon Butonları -->
         <div class="bg-zinc-900/90 backdrop-blur-md p-2 rounded-2xl border border-white/10 shadow-2xl grid grid-cols-2 gap-2">
             <button onclick="simulateDeparture(true)" class="bg-green-700 active:scale-95 text-white py-2.5 px-1 rounded-xl text-xs font-semibold flex flex-col items-center justify-center">
-                <span>🟢 Temiz Ping (Buluta Gönder)</span>
-                <span class="text-[9px] text-green-200">Gerçek Zamanlı Senkron</span>
+                <span>🟢 Yakınıma Ping At</span>
+                <span class="text-[9px] text-green-200">Buluta Park Yeri Bildir</span>
             </button>
             <button onclick="simulateDeparture(false)" class="bg-red-900 active:scale-95 text-white py-2.5 px-1 rounded-xl text-xs font-semibold flex flex-col items-center justify-center">
-                <span>🔴 Tünel GPS (Filtreli)</span>
-                <span class="text-[9px] text-red-200">Sapmalı (>15m) Engellenir</span>
+                <span>🔴 Tünel GPS Testi</span>
+                <span class="text-[9px] text-red-200">Sapmalı (&gt;15m) Filtresi</span>
             </button>
         </div>
     </div>
 
-    <!-- Alt Yandex Tarzı Bilgi Kartı -->
     <div id="routeCard" class="absolute bottom-24 left-3 right-3 z-20 bg-zinc-900/95 border border-white/15 p-4 rounded-3xl shadow-2xl hidden">
         <div class="flex items-center justify-between">
             <div class="flex items-center gap-3">
                 <div class="w-10 h-10 rounded-2xl bg-green-500/20 border border-green-500/40 flex items-center justify-center text-green-400 font-bold text-lg">P</div>
                 <div>
                     <h3 id="cardTitle" class="font-bold text-sm text-white">Sokak Park Cebi</h3>
-                    <p id="cardSub" class="text-xs text-green-400">Buluttan Canlı Veri</p>
+                    <p id="cardSub" class="text-xs text-green-400">Mesafe hesaplanıyor...</p>
                 </div>
             </div>
             <button onclick="closeRouteCard()" class="text-gray-400 p-1">✕</button>
         </div>
-        <button onclick="startNavigation()" class="mt-3 w-full bg-green-600 active:scale-98 py-3 rounded-2xl font-bold text-sm text-white shadow-lg flex items-center justify-center gap-2">
-            🧭 Hemen Rota Oluştur
-        </button>
+        <div class="grid grid-cols-2 gap-2 mt-3">
+            <button onclick="drawInAppRoute()" class="bg-green-600 active:scale-98 py-3 rounded-2xl font-bold text-xs text-white shadow-lg flex items-center justify-center gap-1.5">
+                🛣️ Haritada Rota Çiz
+            </button>
+            <button onclick="openExternalNav()" class="bg-amber-600 active:scale-98 py-3 rounded-2xl font-bold text-xs text-white shadow-lg flex items-center justify-center gap-1.5">
+                🧭 Yandex / Maps Aç
+            </button>
+        </div>
     </div>
 
-    <!-- Sağ Alt Park Modu Butonu -->
     <div class="absolute bottom-6 right-5 z-20">
         <button id="parkModeBtn" onclick="toggleParkMode()" class="bg-zinc-900 text-white px-5 py-4 rounded-full shadow-2xl border border-white/20 flex items-center gap-3 active:scale-95 transition-all">
             <div id="parkModeIndicator" class="w-3.5 h-3.5 rounded-full bg-amber-400"></div>
@@ -74,23 +72,79 @@
     </div>
 
     <script>
-        // Bulut Sunucu Adresi
         const SERVER_URL = 'https://gopark-api.onrender.com';
         const socket = io(SERVER_URL);
 
-        var map = L.map('map', { zoomControl: false }).setView([41.0082, 28.9784], 16);
-        
-        // Esri Koyu Tema Harita Katmanı (Engelsiz & API Key İstemez)
+        let userCoords = [41.0082, 28.9784];
+        let hasRealGPS = false;
+        let selectedSlot = null;
+
+        var map = L.map('map', { zoomControl: false }).setView(userCoords, 16);
         L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}', { 
-    maxZoom: 19, 
-    maxNativeZoom: 16 
-}).addTo(map);
+            maxZoom: 19, 
+            maxNativeZoom: 16 
+        }).addTo(map);
 
         let isParkModeActive = false;
         let activeSlots = [];
         let markersLayer = L.layerGroup().addTo(map);
+        let routeLine = null;
+        let userMarker = null;
 
-        // Buluttan canlı park yerlerini dinle
+        function startGPSTracking() {
+            if (!("geolocation" in navigator)) {
+                document.getElementById('gpsStatus').innerText = "GPS Desteklenmiyor";
+                return;
+            }
+            navigator.geolocation.watchPosition(
+                (position) => {
+                    const lat = position.coords.latitude;
+                    const lng = position.coords.longitude;
+                    const accuracy = position.coords.accuracy;
+
+                    userCoords = [lat, lng];
+                    const statusEl = document.getElementById('gpsStatus');
+                    statusEl.innerText = `GPS Aktif (±${Math.round(accuracy)}m)`;
+                    statusEl.className = "text-green-400 font-semibold";
+
+                    if (!userMarker) {
+                        const userIcon = L.divIcon({
+                            className: 'user-pin',
+                            html: `<div class="w-4 h-4 bg-blue-500 rounded-full border-2 border-white shadow-[0_0_15px_rgba(59,130,246,1)]"></div>`,
+                            iconSize: [16, 16],
+                            iconAnchor: [8, 8]
+                        });
+                        userMarker = L.marker(userCoords, { icon: userIcon }).addTo(map);
+                        map.setView(userCoords, 17);
+                    } else {
+                        userMarker.setLatLng(userCoords);
+                    }
+                    hasRealGPS = true;
+                },
+                (err) => {
+                    const statusEl = document.getElementById('gpsStatus');
+                    if (err.code === 1) {
+                        statusEl.innerText = "Konum İzni Reddedildi";
+                        statusEl.className = "text-red-400 font-semibold";
+                    } else {
+                        statusEl.innerText = "GPS Sinyali Bekleniyor";
+                        statusEl.className = "text-amber-400";
+                    }
+                },
+                { enableHighAccuracy: true, maximumAge: 5000, timeout: 10000 }
+            );
+        }
+
+        startGPSTracking();
+
+        function centerOnUser() {
+            if (!hasRealGPS) {
+                startGPSTracking();
+            }
+            map.setView(userCoords, 17);
+            showToast("🎯 Mevcut konuma odaklanıldı.", "green");
+        }
+
         socket.on('park_slots_updated', (serverSlots) => {
             const now = Date.now();
             activeSlots = serverSlots.map(slot => {
@@ -118,7 +172,7 @@
                 indicator.className = "w-3.5 h-3.5 rounded-full bg-green-500 shadow-[0_0_15px_rgba(34,197,94,0.9)] animate-pulse";
                 text.innerText = "PARK MODU AÇIK";
                 btn.className = "bg-green-950 text-white px-5 py-4 rounded-full shadow-2xl border border-green-500/40 flex items-center gap-3";
-                speakAlert("Park modu aktif edildi.");
+                speakAlert("Park modu aktif. Çevredeki boş cepler taranıyor.");
             } else {
                 indicator.className = "w-3.5 h-3.5 rounded-full bg-amber-400";
                 text.innerText = "PARK ARA";
@@ -128,7 +182,6 @@
             renderSlots();
         }
 
-        // Park yeri boşaldığında buluta POST isteği at
         function simulateDeparture(isCleanGPS) {
             if (!isCleanGPS) {
                 showToast("⚠️ Sapma Algılandı: Tünel/Zayıf GPS filtrelendi!", "red");
@@ -137,8 +190,8 @@
             }
 
             const slotData = {
-                lat: 41.0082 + (Math.random() - 0.5) * 0.003,
-                lng: 28.9784 + (Math.random() - 0.5) * 0.003,
+                lat: userCoords[0] + (Math.random() - 0.5) * 0.0025,
+                lng: userCoords[1] + (Math.random() - 0.5) * 0.0025,
                 confidence: "%96"
             };
 
@@ -148,14 +201,11 @@
                 body: JSON.stringify(slotData)
             })
             .then(res => res.json())
-            .then(data => {
-                showToast("🟢 Yeni park yeri buluta bildirildi!", "green");
-                speakAlert("50 metre ileride boş park yeri algılandı.");
+            .then(() => {
+                showToast("🟢 Konumunun yakınına park yeri bildirildi!", "green");
+                speakAlert("Yakınınızda boş park yeri algılandı.");
             })
-            .catch(err => {
-                console.error("Bulut bağlantı hatası:", err);
-                showToast("🔴 Sunucuya bağlanılamadı!", "red");
-            });
+            .catch(() => showToast("🔴 Sunucuya bağlanılamadı!", "red"));
         }
 
         function renderSlots() {
@@ -182,19 +232,48 @@
         }
 
         function selectSlot(slot) {
-            document.getElementById('cardTitle').innerText = `Sokak Park Cebi (${slot.confidence} Güven)`;
-            document.getElementById('cardSub').innerText = `${slot.minutes} dakika önce boşaldı`;
+            selectedSlot = slot;
+            const dist = Math.round(map.distance(userCoords, [slot.lat, slot.lng]));
+            document.getElementById('cardTitle').innerText = `Sokak Park Cebi (${dist} metre)`;
+            document.getElementById('cardSub').innerText = `${slot.minutes} dk önce boşaldı • ${slot.confidence} Güven`;
             document.getElementById('routeCard').classList.remove('hidden');
-            speakAlert("Park noktası seçildi.");
+            speakAlert(`${dist} metre mesafede park noktası seçildi.`);
         }
 
         function closeRouteCard() {
             document.getElementById('routeCard').classList.add('hidden');
+            if (routeLine) {
+                map.removeLayer(routeLine);
+                routeLine = null;
+            }
         }
 
-        function startNavigation() {
-            alert("🧭 Rota oluşturuldu!");
-            closeRouteCard();
+        function drawInAppRoute() {
+            if (!selectedSlot) return;
+            const url = `https://router.project-osrm.org/route/v1/driving/${userCoords[1]},${userCoords[0]};${selectedSlot.lng},${selectedSlot.lat}?overview=full&geometries=geojson`;
+
+            fetch(url)
+                .then(res => res.json())
+                .then(data => {
+                    if (data.routes && data.routes.length > 0) {
+                        if (routeLine) map.removeLayer(routeLine);
+                        const coords = data.routes[0].geometry.coordinates.map(c => [c[1], c[0]]);
+                        routeLine = L.polyline(coords, { color: '#22c55e', weight: 6, opacity: 0.9 }).addTo(map);
+                        map.fitBounds(routeLine.getBounds(), { padding: [60, 60] });
+                        
+                        const durationMin = Math.ceil(data.routes[0].duration / 60);
+                        const distanceM = Math.round(data.routes[0].distance);
+                        showToast(`🛣️ Rota çizildi: ${distanceM}m (${durationMin} dk)`, "green");
+                        speakAlert(`Rota oluşturuldu. Mesafe ${distanceM} metre.`);
+                    }
+                })
+                .catch(() => showToast("⚠️ Rota servisine ulaşılamadı.", "red"));
+        }
+
+        function openExternalNav() {
+            if (!selectedSlot) return;
+            const url = `https://www.google.com/maps/dir/?api=1&destination=${selectedSlot.lat},${selectedSlot.lng}&travelmode=driving`;
+            window.open(url, '_blank');
         }
 
         function updateCount() {
