@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>GoPark - Akıllı Park Asistanı MVP</title>
+    <!-- Leaflet Harita CSS & JS -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <!-- Socket.io Canlı İletişim Kütüphanesi -->
+    <script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body { margin: 0; padding: 0; background-color: #121212; color: #fff; font-family: sans-serif; }
+        #map { width: 100vw; height: 100vh; position: absolute; top: 0; left: 0; z-index: 1; }
+        .leaflet-control-attribution { display: none !important; }
+    </style>
+</head>
+<body class="overflow-hidden">
+
+    <div id="map"></div>
+
+    <!-- Üst Kontrol Paneli -->
+    <div class="absolute top-3 left-3 right-3 z-20 flex flex-col gap-2">
+        <div class="bg-zinc-900/90 backdrop-blur-md p-3 rounded-2xl border border-white/10 shadow-2xl flex justify-between items-center">
+            <div>
+                <h1 class="font-bold text-sm text-green-400 flex items-center gap-1.5">
+                    <span class="w-2.5 h-2.5 rounded-full bg-green-500 animate-pulse"></span> GOPARK CLOUD v0.3
+                </h1>
+                <p class="text-xs text-gray-400">Aktif Bulut Cepleri: <span id="slotCount" class="text-white font-bold">0</span></p>
+            </div>
+            <button onclick="speakAlert('GoPark bulut aktif. Sürüş modu devrede.')" class="bg-zinc-800 hover:bg-zinc-700 px-3 py-2 rounded-xl text-xs font-medium border border-white/10">
+                🔊 Ses Testi
+            </button>
+        </div>
+
+        <!-- Simülasyon Butonları -->
+        <div class="bg-zinc-900/90 backdrop-blur-md p-2 rounded-2xl border border-white/10 shadow-2xl grid grid-cols-2 gap-2">
+            <button onclick="simulateDeparture(true)" class="bg-green-700 active:scale-95 text-white py-2.5 px-1 rounded-xl text-xs font-semibold flex flex-col items-center justify-center">
+                <span>🟢 Temiz Ping (Buluta Gönder)</span>
+                <span class="text-[9px] text-green-200">Gerçek Zamanlı Senkron</span>
+            </button>
+            <button onclick="simulateDeparture(false)" class="bg-red-900 active:scale-95 text-white py-2.5 px-1 rounded-xl text-xs font-semibold flex flex-col items-center justify-center">
+                <span>🔴 Tünel GPS (Filtreli)</span>
+                <span class="text-[9px] text-red-200">Sapmalı (>15m) Engellenir</span>
+            </button>
+        </div>
+    </div>
+
+    <!-- Alt Yandex Tarzı Bilgi Kartı -->
+    <div id="routeCard" class="absolute bottom-24 left-3 right-3 z-20 bg-zinc-900/95 border border-white/15 p-4 rounded-3xl shadow-2xl hidden">
+        <div class="flex items-center justify-between">
+            <div class="flex items-center gap-3">
+                <div class="w-10 h-10 rounded-2xl bg-green-500/20 border border-green-500/40 flex items-center justify-center text-green-400 font-bold text-lg">P</div>
+                <div>
+                    <h3 id="cardTitle" class="font-bold text-sm text-white">Sokak Park Cebi</h3>
+                    <p id="cardSub" class="text-xs text-green-400">Buluttan Canlı Veri</p>
+                </div>
+            </div>
+            <button onclick="closeRouteCard()" class="text-gray-400 p-1">✕</button>
+        </div>
+        <button onclick="startNavigation()" class="mt-3 w-full bg-green-600 active:scale-98 py-3 rounded-2xl font-bold text-sm text-white shadow-lg flex items-center justify-center gap-2">
+            🧭 Hemen Rota Oluştur
+        </button>
+    </div>
+
+    <!-- Sağ Alt Park Modu Butonu -->
+    <div class="absolute bottom-6 right-5 z-20">
+        <button id="parkModeBtn" onclick="toggleParkMode()" class="bg-zinc-900 text-white px-5 py-4 rounded-full shadow-2xl border border-white/20 flex items-center gap-3 active:scale-95 transition-all">
+            <div id="parkModeIndicator" class="w-3.5 h-3.5 rounded-full bg-amber-400"></div>
+            <span id="parkModeText" class="font-bold text-sm tracking-wide">PARK ARA</span>
+        </button>
+    </div>
+
+    <script>
+        // Bulut Sunucu Adresi
+        const SERVER_URL = 'https://gopark-api.onrender.com';
+        const socket = io(SERVER_URL);
+
+        var map = L.map('map', { zoomControl: false }).setView([41.0082, 28.9784], 16);
+        
+        // Esri Koyu Tema Harita Katmanı (Engelsiz & API Key İstemez)
+        L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}', { 
+    maxZoom: 19, 
+    maxNativeZoom: 16 
+}).addTo(map);
+
+        let isParkModeActive = false;
+        let activeSlots = [];
+        let markersLayer = L.layerGroup().addTo(map);
+
+        // Buluttan canlı park yerlerini dinle
+        socket.on('park_slots_updated', (serverSlots) => {
+            const now = Date.now();
+            activeSlots = serverSlots.map(slot => {
+                const diffMs = now - slot.timestamp;
+                const minutes = Math.floor(diffMs / 60000);
+                return {
+                    id: slot.id,
+                    lat: slot.lat,
+                    lng: slot.lng,
+                    minutes: minutes < 0 ? 0 : minutes,
+                    confidence: slot.confidence
+                };
+            });
+            updateCount();
+            renderSlots();
+        });
+
+        function toggleParkMode() {
+            isParkModeActive = !isParkModeActive;
+            const indicator = document.getElementById('parkModeIndicator');
+            const text = document.getElementById('parkModeText');
+            const btn = document.getElementById('parkModeBtn');
+
+            if (isParkModeActive) {
+                indicator.className = "w-3.5 h-3.5 rounded-full bg-green-500 shadow-[0_0_15px_rgba(34,197,94,0.9)] animate-pulse";
+                text.innerText = "PARK MODU AÇIK";
+                btn.className = "bg-green-950 text-white px-5 py-4 rounded-full shadow-2xl border border-green-500/40 flex items-center gap-3";
+                speakAlert("Park modu aktif edildi.");
+            } else {
+                indicator.className = "w-3.5 h-3.5 rounded-full bg-amber-400";
+                text.innerText = "PARK ARA";
+                btn.className = "bg-zinc-900 text-white px-5 py-4 rounded-full shadow-2xl border border-white/20 flex items-center gap-3";
+                closeRouteCard();
+            }
+            renderSlots();
+        }
+
+        // Park yeri boşaldığında buluta POST isteği at
+        function simulateDeparture(isCleanGPS) {
+            if (!isCleanGPS) {
+                showToast("⚠️ Sapma Algılandı: Tünel/Zayıf GPS filtrelendi!", "red");
+                speakAlert("Zayıf GPS sinyali engellendi.");
+                return;
+            }
+
+            const slotData = {
+                lat: 41.0082 + (Math.random() - 0.5) * 0.003,
+                lng: 28.9784 + (Math.random() - 0.5) * 0.003,
+                confidence: "%96"
+            };
+
+            fetch(`${SERVER_URL}/api/slots/report`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(slotData)
+            })
+            .then(res => res.json())
+            .then(data => {
+                showToast("🟢 Yeni park yeri buluta bildirildi!", "green");
+                speakAlert("50 metre ileride boş park yeri algılandı.");
+            })
+            .catch(err => {
+                console.error("Bulut bağlantı hatası:", err);
+                showToast("🔴 Sunucuya bağlanılamadı!", "red");
+            });
+        }
+
+        function renderSlots() {
+            markersLayer.clearLayers();
+            if (!isParkModeActive) return;
+
+            activeSlots.forEach(slot => {
+                let colorClass = slot.minutes >= 3 ? 'bg-amber-600 border-amber-300' : 'bg-green-700 border-green-300';
+                
+                let customIcon = L.divIcon({
+                    className: 'custom-pin',
+                    html: `<div class="flex flex-col items-center">
+                             <div class="${colorClass} text-white text-[10px] font-bold px-2 py-0.5 rounded-full shadow-lg border">${slot.minutes} dk</div>
+                             <div class="text-green-400 text-2xl">📍</div>
+                           </div>`,
+                    iconSize: [40, 50],
+                    iconAnchor: [20, 50]
+                });
+
+                let marker = L.marker([slot.lat, slot.lng], { icon: customIcon });
+                marker.on('click', () => selectSlot(slot));
+                markersLayer.addLayer(marker);
+            });
+        }
+
+        function selectSlot(slot) {
+            document.getElementById('cardTitle').innerText = `Sokak Park Cebi (${slot.confidence} Güven)`;
+            document.getElementById('cardSub').innerText = `${slot.minutes} dakika önce boşaldı`;
+            document.getElementById('routeCard').classList.remove('hidden');
+            speakAlert("Park noktası seçildi.");
+        }
+
+        function closeRouteCard() {
+            document.getElementById('routeCard').classList.add('hidden');
+        }
+
+        function startNavigation() {
+            alert("🧭 Rota oluşturuldu!");
+            closeRouteCard();
+        }
+
+        function updateCount() {
+            document.getElementById('slotCount').innerText = activeSlots.length;
+        }
+
+        function speakAlert(text) {
+            if ('speechSynthesis' in window) {
+                let utterance = new SpeechSynthesisUtterance(text);
+                utterance.lang = 'tr-TR';
+                window.speechSynthesis.speak(utterance);
+            }
+        }
+
+        function showToast(message, type) {
+            let toast = document.createElement('div');
+            let bg = type === 'red' ? 'bg-red-900 border-red-500' : (type === 'amber' ? 'bg-amber-900 border-amber-500' : 'bg-green-900 border-green-500');
+            toast.className = `absolute top-28 left-4 right-4 z-30 ${bg} text-white px-4 py-3 rounded-2xl shadow-2xl border text-xs font-bold text-center`;
+            toast.innerText = message;
+            document.body.appendChild(toast);
+            setTimeout(() => { toast.remove(); }, 3000);
+        }
+    </script>
+</body>
+</html>
