@@ -18,6 +18,7 @@
             color: #fff;
             font-family: sans-serif;
             overflow: hidden;
+            touch-action: none;
         }
         #mapWrapper {
             position: fixed;
@@ -27,14 +28,14 @@
             background-color: #18181b;
         }
         #map {
-            width: 150vmax;
-            height: 150vmax;
+            width: 170vmax;
+            height: 170vmax;
             position: absolute;
             top: 50%;
             left: 50%;
-            transform: translate(-50%, -50%) rotate(0deg) scale(1);
+            transform: translate(-50%, -50%) rotate(0deg);
             transform-origin: center center;
-            transition: transform 0.35s ease-out;
+            transition: transform 0.12s ease-out;
         }
         .leaflet-control-attribution { display: none !important; }
     </style>
@@ -45,10 +46,103 @@
         <div id="map"></div>
     </div>
 
-    <!-- Üst Arama, Durum ve Test Alanı -->
-    <div id="topStandardHeader" class="fixed top-0 left-0 right-0 z-20 p-2.5 flex flex-col gap-2 max-w-xl mx-auto">
-        <!-- Adres / Sesli Arama Kutusu -->
-        <div class="bg-zinc-900/95 backdrop-blur-md p-2 rounded-2xl border border-white/15 shadow-2xl flex items-center gap-1.5">
+    <!-- Üst Kompakt Durum ve Test Alanı -->
+    <div id="topStatusHeader" class="fixed top-0 left-0 right-0 z-20 p-2.5 flex flex-col gap-2 max-w-xl mx-auto">
+        <div class="bg-zinc-900/95 backdrop-blur-md px-3 py-2 rounded-2xl border border-white/15 shadow-2xl flex items-center justify-between gap-2">
+            <div class="min-w-0">
+                <h1 class="font-bold text-xs sm:text-sm text-green-400 flex items-center gap-1.5">
+                    <span class="w-2 h-2 rounded-full bg-green-500 animate-pulse"></span> GOPARK NAVİ
+                </h1>
+                <p class="text-[11px] text-gray-300 truncate">
+                    Cepler: <strong id="slotCount" class="text-white">0</strong> • <span id="gpsStatus" class="text-amber-400 font-medium">GPS Aranıyor...</span>
+                </p>
+            </div>
+            <div class="flex items-center gap-1.5 shrink-0">
+                <button id="themeToggleBtn" onclick="toggleMapTheme()" class="bg-zinc-800 hover:bg-zinc-700 active:scale-95 px-2.5 py-1.5 rounded-xl text-[11px] font-semibold border border-white/10 transition">
+                    🌙 Koyu
+                </button>
+                <button onclick="centerOnUser()" class="bg-zinc-800 hover:bg-zinc-700 active:scale-95 px-2.5 py-1.5 rounded-xl text-[11px] font-semibold border border-white/10 transition">
+                    🎯 Konumum
+                </button>
+            </div>
+        </div>
+
+        <div class="bg-zinc-900/90 backdrop-blur-md p-1.5 rounded-2xl border border-white/10 shadow-2xl grid grid-cols-2 gap-1.5">
+            <button onclick="simulateDeparture(true)" class="bg-green-700 hover:bg-green-600 active:scale-95 text-white py-1.5 px-2 rounded-xl text-[11px] font-semibold flex flex-col items-center justify-center transition">
+                <span>🟢 Yakınıma Ping At</span>
+                <span class="text-[9px] text-green-200">Buluta Park Yeri Bildir</span>
+            </button>
+            <button onclick="simulateDeparture(false)" class="bg-red-900 hover:bg-red-800 active:scale-95 text-white py-1.5 px-2 rounded-xl text-[11px] font-semibold flex flex-col items-center justify-center transition">
+                <span>🔴 Tünel GPS Testi</span>
+                <span class="text-[9px] text-red-200">Sapmalı (&gt;15m) Filtresi</span>
+            </button>
+        </div>
+    </div>
+
+    <!-- Aktif Rota / Navigasyon Üst Küçük Durum Çubuğu -->
+    <div id="activeRouteBar" class="fixed top-0 left-0 right-0 z-30 p-2.5 max-w-xl mx-auto hidden">
+        <div class="bg-emerald-950/95 backdrop-blur-md border border-emerald-400/40 rounded-2xl px-3.5 py-2.5 shadow-2xl flex items-center justify-between gap-2">
+            <div class="min-w-0">
+                <p id="activeRouteTitle" class="text-xs font-bold text-emerald-300 truncate">Rota Aktif</p>
+                <p id="activeRouteSub" class="text-[11px] text-emerald-100/80 truncate">Mesafe hesaplanıyor...</p>
+            </div>
+            <button onclick="finishRoute()" class="shrink-0 bg-red-600 hover:bg-red-500 active:scale-95 text-white text-xs font-bold px-3.5 py-2 rounded-xl shadow">
+                Bitir
+            </button>
+        </div>
+    </div>
+
+    <!-- Sağ Dikey Kontrol Sütunu: +, −, Ok Tuşu, Trafik Tabelası (P) -->
+    <div class="fixed right-3.5 top-1/2 -translate-y-1/2 z-20 flex flex-col items-center gap-2.5">
+        <button onclick="map.zoomIn()" aria-label="Yakınlaştır" class="w-11 h-11 rounded-2xl bg-zinc-900/95 hover:bg-zinc-800 active:scale-95 border border-white/15 shadow-xl text-base font-bold flex items-center justify-center">
+            +
+        </button>
+        <button onclick="map.zoomOut()" aria-label="Uzaklaştır" class="w-11 h-11 rounded-2xl bg-zinc-900/95 hover:bg-zinc-800 active:scale-95 border border-white/15 shadow-xl text-base font-bold flex items-center justify-center">
+            −
+        </button>
+
+        <!-- Kalın Hatlı Yukarı Ok Tuşu -->
+        <button id="navArrowBtn" onclick="focusAndZoomToUser()" title="Konuma Yakınlaş" aria-label="Konuma Yakınlaş" class="w-11 h-11 rounded-full bg-zinc-900/95 hover:bg-zinc-800 text-sky-400 border border-white/20 shadow-2xl flex items-center justify-center active:scale-95 transition-all">
+            <span class="-rotate-90 text-xl font-black leading-none select-none">➤</span>
+        </button>
+
+        <!-- Trafik Tabelası Tarzı Park Modu Butonu -->
+        <button id="parkModeBtn" onclick="toggleParkMode()" aria-label="Park Modu" class="flex flex-col items-center gap-1 active:scale-95 transition-all select-none">
+            <div id="parkSignCircle" class="relative w-12 h-12 rounded-full bg-zinc-900/95 border-2 border-amber-400 shadow-2xl flex items-center justify-center overflow-hidden transition-all">
+                <span id="parkSignLetter" class="text-lg font-black text-amber-400 leading-none">P</span>
+                <span id="parkSignSlash" class="absolute w-11 h-[3px] bg-red-500 -rotate-45 rounded-full shadow"></span>
+            </div>
+            <span id="parkSignCaption" class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-zinc-900/95 text-gray-200 border border-white/15 shadow">
+                Park Modu
+            </span>
+        </button>
+    </div>
+
+    <!-- Alt Bölge: Seçili Nokta Kartı + Arama Kutusu -->
+    <div class="fixed bottom-0 left-0 right-0 z-20 p-2.5 flex flex-col gap-2 max-w-xl mx-auto pointer-events-none">
+        <!-- Seçili Adres veya Park Yeri Kartı (Sadece Başla / Bitir) -->
+        <div id="routeCard" class="pointer-events-auto bg-zinc-900/95 backdrop-blur-md border border-white/15 p-3.5 rounded-3xl shadow-2xl hidden">
+            <div class="flex items-center justify-between gap-2">
+                <div class="min-w-0">
+                    <h3 id="cardTitle" class="font-bold text-sm text-white truncate">Seçili Konum</h3>
+                    <p id="cardSub" class="text-xs text-emerald-400 truncate">Mesafe hesaplanıyor...</p>
+                </div>
+                <button onclick="finishRoute()" class="text-xs font-bold text-gray-300 hover:text-white bg-zinc-800 px-2.5 py-1.5 rounded-xl border border-white/10 shrink-0">
+                    Bitir
+                </button>
+            </div>
+            <div class="mt-3">
+                <button id="cardStartBtn" onclick="startSelectedRoute()" class="w-full bg-emerald-600 hover:bg-emerald-500 active:scale-95 py-3 rounded-2xl font-extrabold text-xs text-white shadow-lg flex items-center justify-center gap-1.5 transition">
+                    ▶ Başla
+                </button>
+            </div>
+        </div>
+
+        <!-- Arama Sonuçları Listesi (Yukarı Açılır) -->
+        <div id="searchResultsBox" class="pointer-events-auto bg-zinc-900/95 backdrop-blur-md rounded-2xl border border-white/15 shadow-2xl max-h-44 overflow-y-auto hidden divide-y divide-white/10"></div>
+
+        <!-- Alt Arama ve Sesli Komut Çubuğu -->
+        <div class="pointer-events-auto bg-zinc-900/95 backdrop-blur-md p-2 rounded-2xl border border-white/15 shadow-2xl flex items-center gap-1.5">
             <input
                 id="searchInput"
                 type="text"
@@ -72,110 +166,6 @@
                 Ara
             </button>
         </div>
-
-        <!-- Arama Sonuçları Listesi -->
-        <div id="searchResultsBox" class="bg-zinc-900/95 backdrop-blur-md rounded-2xl border border-white/15 shadow-2xl max-h-44 overflow-y-auto hidden divide-y divide-white/10"></div>
-
-        <!-- Durum ve Hızlı Butonlar -->
-        <div class="bg-zinc-900/95 backdrop-blur-md px-3 py-2 rounded-2xl border border-white/15 shadow-2xl flex flex-col gap-1.5">
-            <div class="flex items-center justify-between gap-2">
-                <h1 class="font-bold text-xs sm:text-sm text-green-400 flex items-center gap-1.5 shrink-0">
-                    <span class="w-2 h-2 rounded-full bg-green-500 animate-pulse"></span> GOPARK NAVİ
-                </h1>
-                <div class="flex items-center gap-1.5 shrink-0">
-                    <button id="themeToggleBtn" onclick="toggleMapTheme()" class="bg-zinc-800 hover:bg-zinc-700 active:scale-95 px-2.5 py-1.5 rounded-xl text-[11px] font-semibold border border-white/10 transition">
-                        ☀️ Gündüz
-                    </button>
-                    <button onclick="centerOnUser()" class="bg-zinc-800 hover:bg-zinc-700 active:scale-95 px-2.5 py-1.5 rounded-xl text-[11px] font-semibold border border-white/10 transition">
-                        🎯 Konumum
-                    </button>
-                </div>
-            </div>
-            <div class="text-[11px] text-gray-300 flex items-center justify-between border-t border-white/10 pt-1.5">
-                <span>Aktif Cepler: <strong id="slotCount" class="text-white">0</strong> • <span id="parkStatusBadge" class="text-emerald-300 font-medium">Hazır</span></span>
-                <span id="gpsStatus" class="text-amber-400 font-medium">GPS Aranıyor...</span>
-            </div>
-        </div>
-
-        <!-- Test / Cep Bildirim Butonları -->
-        <div class="bg-zinc-900/90 backdrop-blur-md p-1.5 rounded-2xl border border-white/10 shadow-2xl grid grid-cols-2 gap-1.5">
-            <button onclick="simulateDeparture(true)" class="bg-green-700 hover:bg-green-600 active:scale-95 text-white py-2 px-2 rounded-xl text-[11px] font-semibold flex flex-col items-center justify-center transition">
-                <span>🟢 Yakınıma Ping At</span>
-                <span class="text-[9px] text-green-200">Buluta Park Yeri Bildir</span>
-            </button>
-            <button onclick="simulateDeparture(false)" class="bg-red-900 hover:bg-red-800 active:scale-95 text-white py-2 px-2 rounded-xl text-[11px] font-semibold flex flex-col items-center justify-center transition">
-                <span>🔴 Tünel GPS Testi</span>
-                <span class="text-[9px] text-red-200">Sapmalı (&gt;15m) Filtresi</span>
-            </button>
-        </div>
-    </div>
-
-    <!-- Uygulama İçi Aktif Navigasyon Üst Yönlendirme Kartı -->
-    <div id="activeNavBanner" class="fixed top-0 left-0 right-0 z-30 p-2.5 max-w-xl mx-auto hidden">
-        <div class="bg-emerald-950/95 backdrop-blur-md border border-emerald-400/40 rounded-2xl p-3.5 shadow-2xl flex items-center justify-between gap-3">
-            <div class="flex items-center gap-3 min-w-0">
-                <div id="navTurnIcon" class="w-12 h-12 rounded-2xl bg-emerald-500/20 border border-emerald-400/40 flex items-center justify-center text-2xl font-black text-emerald-300 shrink-0">
-                    ↑
-                </div>
-                <div class="min-w-0">
-                    <p id="navStepDistance" class="text-xs font-bold text-emerald-300 uppercase tracking-wide">Hesaplanıyor...</p>
-                    <h2 id="navStepInstruction" class="text-sm font-bold text-white truncate">Rota başlatıldı</h2>
-                    <p id="navRemainingSummary" class="text-[11px] text-emerald-200/80 mt-0.5">Kalan mesafe hesaplanıyor</p>
-                </div>
-            </div>
-            <div class="flex flex-col gap-1.5 shrink-0">
-                <button onclick="parkAtCurrentLocation()" class="bg-emerald-500 hover:bg-emerald-400 active:scale-95 text-zinc-950 text-[11px] font-extrabold px-3 py-2 rounded-xl shadow">
-                    🅿️ Park Et
-                </button>
-                <button onclick="stopInAppNavigation()" class="bg-red-600/90 hover:bg-red-500 active:scale-95 text-white text-[11px] font-bold px-3 py-1.5 rounded-xl shadow">
-                    Bitir
-                </button>
-            </div>
-        </div>
-    </div>
-
-    <!-- Sağ Orta Zoom Kontrolleri -->
-    <div class="fixed right-4 top-1/2 -translate-y-1/2 z-20 flex flex-col gap-2">
-        <button onclick="map.zoomIn()" aria-label="Yakınlaştır" class="w-10 h-10 rounded-2xl bg-zinc-900/90 hover:bg-zinc-800 active:scale-95 border border-white/15 shadow-xl text-base font-bold flex items-center justify-center">
-            +
-        </button>
-        <button onclick="map.zoomOut()" aria-label="Uzaklaştır" class="w-10 h-10 rounded-2xl bg-zinc-900/90 hover:bg-zinc-800 active:scale-95 border border-white/15 shadow-xl text-base font-bold flex items-center justify-center">
-            −
-        </button>
-    </div>
-
-    <!-- Seçili Park Cebi Kartı -->
-    <div id="routeCard" class="fixed bottom-24 left-3 right-3 z-20 max-w-xl mx-auto bg-zinc-900/95 backdrop-blur-md border border-white/15 p-3.5 rounded-3xl shadow-2xl hidden">
-        <div class="flex items-center justify-between">
-            <div class="flex items-center gap-3 min-w-0">
-                <div class="w-10 h-10 rounded-2xl bg-green-500/20 border border-green-500/40 flex items-center justify-center text-green-400 font-bold text-lg shrink-0">P</div>
-                <div class="min-w-0">
-                    <h3 id="cardTitle" class="font-bold text-sm text-white truncate">Sokak Park Cebi</h3>
-                    <p id="cardSub" class="text-xs text-green-400 truncate">Mesafe hesaplanıyor...</p>
-                </div>
-            </div>
-            <button onclick="closeRouteCard()" class="text-gray-400 hover:text-white p-1.5 shrink-0">✕</button>
-        </div>
-        <div class="grid grid-cols-2 gap-2 mt-3">
-            <button onclick="startInAppNavigation()" class="bg-green-600 hover:bg-green-500 active:scale-95 py-3 rounded-2xl font-bold text-xs text-white shadow-lg flex items-center justify-center gap-1.5 transition">
-                🧭 Buraya Git
-            </button>
-            <button onclick="parkAtSelectedSlot()" class="bg-emerald-500 hover:bg-emerald-400 active:scale-95 py-3 rounded-2xl font-extrabold text-xs text-zinc-950 shadow-lg flex items-center justify-center gap-1.5 transition">
-                🅿️ Buraya Park Et
-            </button>
-        </div>
-    </div>
-
-    <!-- Sağ Alt Kalın Hatlı Yukarı Ok Tuşu ve Park Modu Butonu -->
-    <div class="fixed bottom-5 right-4 z-20 flex flex-col items-end gap-2.5">
-        <button id="navArrowBtn" onclick="focusAndRotateToUser()" title="Yöne Döndür ve Yakınlaş" aria-label="Yöne Döndür ve Yakınlaş" class="w-12 h-12 rounded-full bg-zinc-900/95 hover:bg-zinc-800 text-sky-400 border border-white/20 shadow-2xl flex items-center justify-center active:scale-95 transition-all">
-            <span class="-rotate-90 text-xl font-black leading-none select-none">➤</span>
-        </button>
-
-        <button id="parkModeBtn" onclick="toggleParkMode()" class="bg-zinc-900/95 hover:bg-zinc-800 text-white px-4 py-3 rounded-full shadow-2xl border border-white/20 flex items-center gap-2.5 active:scale-95 transition-all">
-            <div id="parkModeIndicator" class="w-3.5 h-3.5 rounded-full bg-amber-400"></div>
-            <span id="parkModeText" class="font-bold text-xs sm:text-sm tracking-wide">PARK ARA</span>
-        </button>
     </div>
 
     <script>
@@ -183,28 +173,31 @@
         const socket = io(SERVER_URL);
 
         let userCoords = [41.0082, 28.9784];
-        let prevCoords = null;
-        let compassHeading = 0;
-        let travelHeading = 0;
-        let mapVisualHeading = 0;
-        let lastCompassUpdate = 0;
-        let hasAbsoluteCompass = false;
-        let orientationListenersBound = false;
-        let isHeadingFollowActive = false;
         let hasRealGPS = false;
-        let selectedSlot = null;
-        let parkedSlot = null;
+        let selectedPoint = null;
+        let isRouteStarted = false;
         let isDarkMap = false;
 
-        // Hedef / Navigasyon durumu
-        let destinationTarget = null;
+        // Parmakla serbest döndürme açısı
+        let mapRotationDeg = 0;
+        let touchStartAngle = null;
+        let touchStartRotation = 0;
+
         let destinationMarker = null;
-        let parkedMarker = null;
-        let isNavigating = false;
-        let navSteps = [];
-        let lastSpokenStepIndex = -1;
+        let routeOutline = null;
+        let routeLine = null;
+        let altRouteLine = null;
+        let userMarker = null;
+
+        // Uygulama açılışında Park Modu KAPALI başlar
+        let isParkModeActive = false;
+        let serverSlots = [];
+        let demoSlots = [];
+        let activeSlots = [];
+        let markersLayer = null;
 
         var map = L.map('map', { zoomControl: false }).setView(userCoords, 17);
+        markersLayer = L.layerGroup().addTo(map);
 
         const darkBaseLayer = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}', {
             maxZoom: 19,
@@ -220,153 +213,60 @@
             if (isDarkMap) {
                 map.removeLayer(lightTileLayer);
                 darkBaseLayer.addTo(map);
-                document.getElementById('themeToggleBtn').innerText = '🌙 Koyu';
+                document.getElementById('themeToggleBtn').innerText = '☀️ Gündüz';
             } else {
                 map.removeLayer(darkBaseLayer);
                 lightTileLayer.addTo(map);
-                document.getElementById('themeToggleBtn').innerText = '☀️ Gündüz';
+                document.getElementById('themeToggleBtn').innerText = '🌙 Koyu';
             }
         }
 
         applyMapTheme();
+        updateParkSignUI();
 
         function toggleMapTheme() {
             isDarkMap = !isDarkMap;
             applyMapTheme();
         }
 
-        let isParkModeActive = false;
-        let serverSlots = [];
-        let demoSlots = [];
-        let activeSlots = [];
-        let markersLayer = L.layerGroup().addTo(map);
-        let routeOutline = null;
-        let routeLine = null;
-        let userMarker = null;
-
-        function normalizeAngle(deg) {
-            return ((deg % 360) + 360) % 360;
-        }
-
-        function shortestAngleDelta(fromDeg, toDeg) {
-            return ((toDeg - fromDeg + 540) % 360) - 180;
-        }
-
-        function computeBearing(from, to) {
-            const toRad = deg => deg * Math.PI / 180;
-            const toDeg = rad => rad * 180 / Math.PI;
-            const lat1 = toRad(from[0]);
-            const lat2 = toRad(to[0]);
-            const dLng = toRad(to[1] - from[1]);
-            const y = Math.sin(dLng) * Math.cos(lat2);
-            const x = Math.cos(lat1) * Math.sin(lat2) - Math.sin(lat1) * Math.cos(lat2) * Math.cos(dLng);
-            return normalizeAngle(toDeg(Math.atan2(y, x)));
-        }
-
-        function updateDirectionPointer() {
-            const indicatorEl = document.getElementById('userDirectionIndicator');
-            if (!indicatorEl) return;
-
-            if (isHeadingFollowActive) {
-                const diffFromMap = shortestAngleDelta(travelHeading, compassHeading);
-                indicatorEl.style.transform = `translate(-50%, -100%) rotate(${diffFromMap}deg)`;
-            } else {
-                indicatorEl.style.transform = `translate(-50%, -100%) rotate(${compassHeading}deg)`;
-            }
-        }
-
-        function updateMapRotation() {
+        function applyMapTransform() {
             const mapEl = document.getElementById('map');
-            const arrowBtn = document.getElementById('navArrowBtn');
-            const mapAngle = isHeadingFollowActive ? -mapVisualHeading : 0;
-            const scaleFactor = isHeadingFollowActive ? 1.22 : 1;
-            mapEl.style.transform = `translate(-50%, -50%) rotate(${mapAngle}deg) scale(${scaleFactor})`;
+            mapEl.style.transform = `translate(-50%, -50%) rotate(${mapRotationDeg}deg)`;
+        }
 
-            if (isHeadingFollowActive) {
-                arrowBtn.classList.add('ring-2', 'ring-sky-400', 'text-green-400');
-                arrowBtn.classList.remove('text-sky-400');
-            } else {
-                arrowBtn.classList.remove('ring-2', 'ring-sky-400', 'text-green-400');
-                arrowBtn.classList.add('text-sky-400');
+        function getTouchAngle(t1, t2) {
+            return Math.atan2(t2.clientY - t1.clientY, t2.clientX - t1.clientX) * 180 / Math.PI;
+        }
+
+        const mapWrapperEl = document.getElementById('mapWrapper');
+        mapWrapperEl.addEventListener('touchstart', (e) => {
+            if (e.touches.length === 2) {
+                touchStartAngle = getTouchAngle(e.touches[0], e.touches[1]);
+                touchStartRotation = mapRotationDeg;
             }
+        }, { passive: true });
 
-            updateDirectionPointer();
-        }
-
-        function parseCompassHeading(event, isAbsoluteSource) {
-            if (typeof event.webkitCompassHeading === 'number' && !Number.isNaN(event.webkitCompassHeading)) {
-                return event.webkitCompassHeading;
+        mapWrapperEl.addEventListener('touchmove', (e) => {
+            if (e.touches.length === 2 && touchStartAngle !== null) {
+                const currentAngle = getTouchAngle(e.touches[0], e.touches[1]);
+                const delta = currentAngle - touchStartAngle;
+                mapRotationDeg = (touchStartRotation + delta) % 360;
+                applyMapTransform();
             }
-            if (typeof event.alpha === 'number' && !Number.isNaN(event.alpha)) {
-                if (isAbsoluteSource || event.absolute === true) {
-                    const screenAngle = (window.screen && window.screen.orientation && typeof window.screen.orientation.angle === 'number')
-                        ? window.screen.orientation.angle
-                        : (typeof window.orientation === 'number' ? window.orientation : 0);
-                    return normalizeAngle(360 - event.alpha + screenAngle);
-                }
+        }, { passive: true });
+
+        mapWrapperEl.addEventListener('touchend', (e) => {
+            if (e.touches.length < 2) {
+                touchStartAngle = null;
             }
-            return null;
-        }
-
-        function handleAbsoluteOrientation(event) {
-            const raw = parseCompassHeading(event, true);
-            if (raw === null) return;
-            hasAbsoluteCompass = true;
-            applyCompassSample(raw);
-        }
-
-        function handleFallbackOrientation(event) {
-            if (hasAbsoluteCompass) return;
-            const raw = parseCompassHeading(event, false);
-            if (raw === null) return;
-            applyCompassSample(raw);
-        }
-
-        function applyCompassSample(rawHeading) {
-            const now = Date.now();
-            if (now - lastCompassUpdate < 450) return;
-
-            const delta = shortestAngleDelta(compassHeading, rawHeading);
-            if (Math.abs(delta) < 18) return;
-
-            lastCompassUpdate = now;
-            compassHeading = normalizeAngle(compassHeading + delta * 0.35);
-            updateDirectionPointer();
-        }
-
-        function bindOrientationListeners() {
-            if (orientationListenersBound) return;
-            orientationListenersBound = true;
-            window.addEventListener('deviceorientationabsolute', handleAbsoluteOrientation, true);
-            window.addEventListener('deviceorientation', handleFallbackOrientation, true);
-        }
-
-        async function requestCompassPermissionIfNeeded() {
-            try {
-                if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
-                    const state = await DeviceOrientationEvent.requestPermission();
-                    if (state === 'granted') {
-                        bindOrientationListeners();
-                    }
-                    return;
-                }
-            } catch (e) {}
-            bindOrientationListeners();
-        }
-
-        bindOrientationListeners();
+        }, { passive: true });
 
         function createUserMarkerIcon() {
             return L.divIcon({
                 className: 'user-pin',
-                html: `
-                    <div class="relative w-7 h-7 flex items-center justify-center">
-                        <div id="userDirectionIndicator" style="transform: translate(-50%, -100%) rotate(${compassHeading}deg); transform-origin: 50% 100%;" class="absolute top-1/2 left-1/2 w-0 h-0 border-l-[8px] border-l-transparent border-r-[8px] border-r-transparent border-b-[16px] border-b-sky-400/90 drop-shadow-[0_0_8px_rgba(56,189,248,0.9)] transition-transform duration-300"></div>
-                        <div class="relative z-10 w-4 h-4 bg-sky-400 rounded-full border-2 border-white shadow-[0_0_14px_rgba(56,189,248,1)]"></div>
-                    </div>
-                `,
-                iconSize: [28, 28],
-                iconAnchor: [14, 14]
+                html: `<div class="w-4 h-4 bg-sky-400 rounded-full border-2 border-white shadow-[0_0_16px_rgba(56,189,248,1)]"></div>`,
+                iconSize: [16, 16],
+                iconAnchor: [8, 8]
             });
         }
 
@@ -392,21 +292,6 @@
             renderSlots();
         }
 
-        function setTravelHeading(nextHeading) {
-            const clean = normalizeAngle(nextHeading);
-            const delta = shortestAngleDelta(travelHeading, clean);
-            if (Math.abs(delta) < 10) return;
-
-            travelHeading = normalizeAngle(travelHeading + delta * 0.5);
-            compassHeading = travelHeading;
-            mapVisualHeading = mapVisualHeading + shortestAngleDelta(mapVisualHeading, travelHeading);
-            if (isHeadingFollowActive) {
-                updateMapRotation();
-            } else {
-                updateDirectionPointer();
-            }
-        }
-
         function startGPSTracking() {
             if (!("geolocation" in navigator)) {
                 document.getElementById('gpsStatus').innerText = "GPS Desteklenmiyor";
@@ -417,19 +302,8 @@
                     const lat = position.coords.latitude;
                     const lng = position.coords.longitude;
                     const accuracy = position.coords.accuracy;
-                    const speed = typeof position.coords.speed === 'number' ? position.coords.speed : 0;
-                    const nextCoords = [lat, lng];
 
-                    const movedMeters = prevCoords ? map.distance(prevCoords, nextCoords) : 0;
-                    if (typeof position.coords.heading === 'number' && !Number.isNaN(position.coords.heading) && speed > 1.5) {
-                        setTravelHeading(position.coords.heading);
-                    } else if (movedMeters > 10) {
-                        setTravelHeading(computeBearing(prevCoords, nextCoords));
-                    }
-
-                    prevCoords = userCoords;
-                    userCoords = nextCoords;
-
+                    userCoords = [lat, lng];
                     const statusEl = document.getElementById('gpsStatus');
                     statusEl.innerText = `GPS Aktif (±${Math.round(accuracy)}m)`;
                     statusEl.className = "text-green-400 font-semibold";
@@ -442,9 +316,10 @@
                     }
                     hasRealGPS = true;
 
-                    if (isNavigating) {
-                        map.panTo(userCoords, { animate: true });
-                        updateActiveNavigationProgress();
+                    if (isRouteStarted && selectedPoint) {
+                        const distM = Math.round(map.distance(userCoords, [selectedPoint.lat, selectedPoint.lng]));
+                        const etaMin = Math.max(1, Math.ceil(distM / 250));
+                        document.getElementById('activeRouteSub').innerText = `Kalan: ${distM} m • ~${etaMin} dk`;
                     }
                 },
                 (err) => {
@@ -457,137 +332,64 @@
                         statusEl.className = "text-amber-400";
                     }
                 },
-                { enableHighAccuracy: true, maximumAge: 3000, timeout: 10000 }
+                { enableHighAccuracy: true, maximumAge: 5000, timeout: 10000 }
             );
         }
 
         startGPSTracking();
 
-        async function focusAndRotateToUser() {
-            await requestCompassPermissionIfNeeded();
+        function focusAndZoomToUser() {
             if (!hasRealGPS) {
                 startGPSTracking();
             }
-            isHeadingFollowActive = true;
-            travelHeading = compassHeading;
-            mapVisualHeading = travelHeading;
-            map.flyTo(userCoords, 19, { duration: 0.6 });
-            updateMapRotation();
-            showToast("➤ Konuma yakınlaşıldı ve gidiş yönüne kilitlendi.", "green");
+            map.flyTo(userCoords, 19, { duration: 0.5 });
+            showToast("➤ Konumuna yakınlaştırıldı.", "green");
         }
 
         function centerOnUser() {
-            isHeadingFollowActive = false;
-            mapVisualHeading = 0;
-            updateMapRotation();
-            map.flyTo(userCoords, 18, { duration: 0.6 });
-            showToast("🎯 Kuzey yönünde konumuna odaklanıldı.", "green");
+            mapRotationDeg = 0;
+            applyMapTransform();
+            map.flyTo(userCoords, 18, { duration: 0.5 });
+            showToast("🎯 Konumuna odaklanıldı.", "green");
         }
 
-        // Yazılı ve Sesli Adres Arama (Nominatim + Web Speech API)
-        function searchDestination(overrideQuery) {
-            const inputEl = document.getElementById('searchInput');
-            const query = (typeof overrideQuery === 'string' ? overrideQuery : inputEl.value).trim();
-            if (!query) {
-                showToast("🔍 Lütfen bir adres veya yer adı girin.", "amber");
-                return;
+        function updateParkSignUI() {
+            const circle = document.getElementById('parkSignCircle');
+            const letter = document.getElementById('parkSignLetter');
+            const slash = document.getElementById('parkSignSlash');
+            const caption = document.getElementById('parkSignCaption');
+
+            if (isParkModeActive) {
+                circle.className = "relative w-12 h-12 rounded-full bg-emerald-950/95 border-2 border-emerald-400 shadow-2xl flex items-center justify-center overflow-hidden transition-all";
+                letter.className = "text-lg font-black text-emerald-300 leading-none";
+                slash.classList.add('hidden');
+                caption.innerText = "Park Modu";
+                caption.className = "text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-950/95 text-emerald-300 border border-emerald-400/40 shadow";
+            } else {
+                circle.className = "relative w-12 h-12 rounded-full bg-zinc-900/95 border-2 border-amber-400 shadow-2xl flex items-center justify-center overflow-hidden transition-all";
+                letter.className = "text-lg font-black text-amber-400 leading-none";
+                slash.classList.remove('hidden');
+                caption.innerText = "Park Modu";
+                caption.className = "text-[10px] font-bold px-2 py-0.5 rounded-full bg-zinc-900/95 text-gray-300 border border-white/15 shadow";
             }
-
-            const resultsBox = document.getElementById('searchResultsBox');
-            resultsBox.innerHTML = `<div class="p-3 text-xs text-gray-300">Adres aranıyor...</div>`;
-            resultsBox.classList.remove('hidden');
-
-            const url = `https://nominatim.openstreetmap.org/search?format=json&limit=4&accept-language=tr&q=${encodeURIComponent(query)}`;
-            fetch(url)
-                .then(res => res.json())
-                .then(items => {
-                    if (!items || items.length === 0) {
-                        resultsBox.innerHTML = `<div class="p-3 text-xs text-amber-300">Sonuç bulunamadı, farklı bir ifade deneyin.</div>`;
-                        return;
-                    }
-
-                    resultsBox.innerHTML = '';
-                    items.forEach(item => {
-                        const row = document.createElement('button');
-                        row.type = 'button';
-                        row.className = 'w-full text-left p-2.5 hover:bg-zinc-800 active:bg-zinc-700 transition flex flex-col gap-0.5';
-                        row.innerHTML = `
-                            <span class="text-xs font-bold text-white truncate">📍 ${item.display_name.split(',')[0]}</span>
-                            <span class="text-[10px] text-gray-400 truncate">${item.display_name}</span>
-                        `;
-                        row.onclick = () => selectDestinationAndNavigate({
-                            lat: parseFloat(item.lat),
-                            lng: parseFloat(item.lon),
-                            label: item.display_name.split(',')[0]
-                        });
-                        resultsBox.appendChild(row);
-                    });
-                })
-                .catch(() => {
-                    resultsBox.innerHTML = `<div class="p-3 text-xs text-red-300">Arama servisine ulaşılamadı.</div>`;
-                });
         }
 
-        function startVoiceSearch() {
-            const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-            if (!SpeechRecognition) {
-                showToast("⚠️ Tarayıcınız sesli aramayı desteklemiyor, klavyeyi kullanabilirsiniz.", "amber");
-                return;
+        function toggleParkMode() {
+            isParkModeActive = !isParkModeActive;
+            updateParkSignUI();
+
+            if (isParkModeActive) {
+                const ref = selectedPoint ? [selectedPoint.lat, selectedPoint.lng] : userCoords;
+                demoSlots = generateNearbyDemoSlots(ref);
+                speakAlert("Park modu açık.");
+            } else {
+                demoSlots = [];
+                if (selectedPoint && !selectedPoint.isDestination) {
+                    finishRoute();
+                }
+                speakAlert("Park modu kapalı.");
             }
-
-            const btn = document.getElementById('voiceSearchBtn');
-            const recognition = new SpeechRecognition();
-            recognition.lang = 'tr-TR';
-            recognition.interimResults = false;
-            recognition.maxAlternatives = 1;
-
-            btn.classList.add('ring-2', 'ring-emerald-400', 'bg-emerald-950');
-            showToast("🎤 Dinleniyor... Gideceğiniz yeri söyleyin.", "green");
-
-            recognition.onresult = (event) => {
-                const spokenText = event.results[0][0].transcript;
-                document.getElementById('searchInput').value = spokenText;
-                searchDestination(spokenText);
-            };
-
-            recognition.onerror = () => {
-                showToast("⚠️ Ses algılanamadı, tekrar deneyin.", "red");
-            };
-
-            recognition.onend = () => {
-                btn.classList.remove('ring-2', 'ring-emerald-400', 'bg-emerald-950');
-            };
-
-            recognition.start();
-        }
-
-        function selectDestinationAndNavigate(target) {
-            document.getElementById('searchResultsBox').classList.add('hidden');
-            destinationTarget = target;
-            selectedSlot = {
-                id: 'dest-target',
-                lat: target.lat,
-                lng: target.lng,
-                minutes: 0,
-                confidence: 'Hedef',
-                title: target.label
-            };
-
-            if (destinationMarker) {
-                map.removeLayer(destinationMarker);
-            }
-            const destIcon = L.divIcon({
-                className: 'dest-pin',
-                html: `<div class="flex flex-col items-center">
-                         <div class="bg-sky-600 text-white text-[10px] font-bold px-2 py-0.5 rounded-full shadow-lg border border-sky-200 whitespace-nowrap">${target.label}</div>
-                         <div class="text-sky-400 text-2xl drop-shadow">🏁</div>
-                       </div>`,
-                iconSize: [80, 44],
-                iconAnchor: [40, 44]
-            });
-            destinationMarker = L.marker([target.lat, target.lng], { icon: destIcon }).addTo(map);
-
-            startInAppNavigation();
+            syncActiveSlots();
         }
 
         socket.on('park_slots_updated', (incomingSlots) => {
@@ -601,49 +403,12 @@
                     lng: slot.lng,
                     minutes: minutes < 0 ? 0 : minutes,
                     confidence: slot.confidence,
-                    isDemo: false
+                    isDemo: false,
+                    isDestination: false
                 };
             });
             syncActiveSlots();
         });
-
-        function enableParkModeAutomatically() {
-            if (!isParkModeActive) {
-                isParkModeActive = true;
-                const indicator = document.getElementById('parkModeIndicator');
-                const text = document.getElementById('parkModeText');
-                const btn = document.getElementById('parkModeBtn');
-                indicator.className = "w-3.5 h-3.5 rounded-full bg-green-500 shadow-[0_0_15px_rgba(34,197,94,0.9)] animate-pulse";
-                text.innerText = "PARK MODU AÇIK";
-                btn.className = "bg-green-950/95 hover:bg-green-900 text-white px-4 py-3 rounded-full shadow-2xl border border-green-500/40 flex items-center gap-2.5 transition-all";
-            }
-            const refPoint = destinationTarget ? [destinationTarget.lat, destinationTarget.lng] : userCoords;
-            demoSlots = generateNearbyDemoSlots(refPoint);
-            syncActiveSlots();
-        }
-
-        function toggleParkMode() {
-            isParkModeActive = !isParkModeActive;
-            const indicator = document.getElementById('parkModeIndicator');
-            const text = document.getElementById('parkModeText');
-            const btn = document.getElementById('parkModeBtn');
-
-            if (isParkModeActive) {
-                const refPoint = destinationTarget ? [destinationTarget.lat, destinationTarget.lng] : userCoords;
-                demoSlots = generateNearbyDemoSlots(refPoint);
-                indicator.className = "w-3.5 h-3.5 rounded-full bg-green-500 shadow-[0_0_15px_rgba(34,197,94,0.9)] animate-pulse";
-                text.innerText = "PARK MODU AÇIK";
-                btn.className = "bg-green-950/95 hover:bg-green-900 text-white px-4 py-3 rounded-full shadow-2xl border border-green-500/40 flex items-center gap-2.5 transition-all";
-                speakAlert("Park modu aktif. Çevredeki boş cepler gösteriliyor.");
-            } else {
-                demoSlots = [];
-                indicator.className = "w-3.5 h-3.5 rounded-full bg-amber-400";
-                text.innerText = "PARK ARA";
-                btn.className = "bg-zinc-900/95 hover:bg-zinc-800 text-white px-4 py-3 rounded-full shadow-2xl border border-white/20 flex items-center gap-2.5 transition-all";
-                closeRouteCard();
-            }
-            syncActiveSlots();
-        }
 
         function simulateDeparture(isCleanGPS) {
             if (!isCleanGPS) {
@@ -677,7 +442,7 @@
 
             activeSlots.forEach(slot => {
                 let colorClass = slot.minutes >= 3 ? 'bg-amber-600 border-amber-300' : 'bg-green-700 border-green-300';
-                
+
                 let customIcon = L.divIcon({
                     className: 'custom-pin',
                     html: `<div class="flex flex-col items-center">
@@ -689,207 +454,191 @@
                 });
 
                 let marker = L.marker([slot.lat, slot.lng], { icon: customIcon });
-                marker.on('click', () => selectSlot(slot));
+                marker.on('click', () => {
+                    previewPointAndRoute({
+                        id: slot.id,
+                        lat: slot.lat,
+                        lng: slot.lng,
+                        title: `Sokak Park Yeri (${slot.minutes} dk)`,
+                        sub: `${slot.confidence} Güven • Rota önizleniyor`,
+                        isDestination: false
+                    });
+                });
                 markersLayer.addLayer(marker);
             });
         }
 
-        function selectSlot(slot) {
-            selectedSlot = slot;
-            const dist = Math.round(map.distance(userCoords, [slot.lat, slot.lng]));
-            document.getElementById('cardTitle').innerText = slot.title || `Sokak Park Cebi (${dist} metre)`;
-            document.getElementById('cardSub').innerText = slot.title
-                ? `${dist} metre uzaklıkta • Seçili Hedef`
-                : `${dist} m uzaklıkta • ${slot.minutes} dk önce boşaldı • ${slot.confidence} Güven`;
+        function searchDestination(overrideQuery) {
+            const inputEl = document.getElementById('searchInput');
+            const query = (typeof overrideQuery === 'string' ? overrideQuery : inputEl.value).trim();
+            if (!query) {
+                showToast("🔍 Bir adres veya yer adı yazın.", "amber");
+                return;
+            }
+
+            const resultsBox = document.getElementById('searchResultsBox');
+            resultsBox.innerHTML = `<div class="p-2.5 text-xs text-gray-300">Aranıyor...</div>`;
+            resultsBox.classList.remove('hidden');
+
+            const url = `https://nominatim.openstreetmap.org/search?format=json&limit=4&accept-language=tr&q=${encodeURIComponent(query)}`;
+            fetch(url)
+                .then(res => res.json())
+                .then(items => {
+                    if (!items || items.length === 0) {
+                        resultsBox.innerHTML = `<div class="p-2.5 text-xs text-amber-300">Sonuç bulunamadı.</div>`;
+                        return;
+                    }
+
+                    resultsBox.innerHTML = '';
+                    items.forEach(item => {
+                        const title = item.display_name.split(',')[0];
+                        const row = document.createElement('button');
+                        row.type = 'button';
+                        row.className = 'w-full text-left p-2.5 hover:bg-zinc-800 active:bg-zinc-700 transition flex flex-col gap-0.5';
+                        row.innerHTML = `
+                            <span class="text-xs font-bold text-white truncate">📍 ${title}</span>
+                            <span class="text-[10px] text-gray-400 truncate">${item.display_name}</span>
+                        `;
+                        row.onclick = () => {
+                            resultsBox.classList.add('hidden');
+                            previewPointAndRoute({
+                                id: 'dest-' + Date.now(),
+                                lat: parseFloat(item.lat),
+                                lng: parseFloat(item.lon),
+                                title: title,
+                                sub: item.display_name,
+                                isDestination: true
+                            });
+                        };
+                        resultsBox.appendChild(row);
+                    });
+                })
+                .catch(() => {
+                    resultsBox.innerHTML = `<div class="p-2.5 text-xs text-red-300">Arama servisine ulaşılamadı.</div>`;
+                });
+        }
+
+        function startVoiceSearch() {
+            const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+            if (!SpeechRecognition) {
+                showToast("⚠️ Tarayıcı sesli aramayı desteklemiyor.", "amber");
+                return;
+            }
+
+            const btn = document.getElementById('voiceSearchBtn');
+            const recognition = new SpeechRecognition();
+            recognition.lang = 'tr-TR';
+            recognition.interimResults = false;
+            recognition.maxAlternatives = 1;
+
+            btn.classList.add('ring-2', 'ring-emerald-400', 'bg-emerald-950');
+            showToast("🎤 Dinleniyor...", "green");
+
+            recognition.onresult = (event) => {
+                const spokenText = event.results[0][0].transcript;
+                document.getElementById('searchInput').value = spokenText;
+                searchDestination(spokenText);
+            };
+
+            recognition.onerror = () => {
+                showToast("⚠️ Ses algılanamadı.", "red");
+            };
+
+            recognition.onend = () => {
+                btn.classList.remove('ring-2', 'ring-emerald-400', 'bg-emerald-950');
+            };
+
+            recognition.start();
+        }
+
+        function clearRoutes() {
+            if (routeLine) { map.removeLayer(routeLine); routeLine = null; }
+            if (routeOutline) { map.removeLayer(routeOutline); routeOutline = null; }
+            if (altRouteLine) { map.removeLayer(altRouteLine); altRouteLine = null; }
+        }
+
+        // Rota belirlendiğinde önce tüm rotayı (varsa alternatif yollarla) ekranda gösterir
+        function previewPointAndRoute(point) {
+            selectedPoint = point;
+            isRouteStarted = false;
+            clearRoutes();
+
+            if (destinationMarker) {
+                map.removeLayer(destinationMarker);
+                destinationMarker = null;
+            }
+
+            if (point.isDestination) {
+                const destIcon = L.divIcon({
+                    className: 'dest-pin',
+                    html: `<div class="flex flex-col items-center">
+                             <div class="bg-sky-600 text-white text-[10px] font-bold px-2 py-0.5 rounded-full shadow-lg border border-sky-200 whitespace-nowrap">${point.title}</div>
+                             <div class="text-sky-400 text-2xl drop-shadow">🏁</div>
+                           </div>`,
+                    iconSize: [90, 44],
+                    iconAnchor: [45, 44]
+                });
+                destinationMarker = L.marker([point.lat, point.lng], { icon: destIcon }).addTo(map);
+            }
+
+            const distM = Math.round(map.distance(userCoords, [point.lat, point.lng]));
+            document.getElementById('cardTitle').innerText = point.title;
+            document.getElementById('cardSub').innerText = `${distM} m • ${point.sub}`;
             document.getElementById('routeCard').classList.remove('hidden');
-            speakAlert(`${dist} metre mesafede park noktası seçildi.`);
-        }
 
-        function closeRouteCard() {
-            document.getElementById('routeCard').classList.add('hidden');
-            if (!isNavigating) {
-                clearRoutePolyline();
-            }
-        }
-
-        function clearRoutePolyline() {
-            if (routeLine) {
-                map.removeLayer(routeLine);
-                routeLine = null;
-            }
-            if (routeOutline) {
-                map.removeLayer(routeOutline);
-                routeOutline = null;
-            }
-        }
-
-        function translateManeuver(step) {
-            const type = step.maneuver?.type || '';
-            const modifier = step.maneuver?.modifier || '';
-            const road = step.name ? `${step.name} yönünde ` : '';
-
-            if (type === 'arrive') return { icon: '🏁', text: 'Hedefe ulaştınız, uygun park cebini seçin' };
-            if (modifier.includes('left')) return { icon: '↰', text: `${road}sola dönün` };
-            if (modifier.includes('right')) return { icon: '↱', text: `${road}sağa dönün` };
-            if (modifier.includes('uturn')) return { icon: '↶', text: `${road}U dönüşü yapın` };
-            return { icon: '↑', text: `${road}düz devam edin` };
-        }
-
-        function startInAppNavigation() {
-            if (!selectedSlot) return;
-            const url = `https://router.project-osrm.org/route/v1/driving/${userCoords[1]},${userCoords[0]};${selectedSlot.lng},${selectedSlot.lat}?overview=full&geometries=geojson&steps=true`;
-
+            const url = `https://router.project-osrm.org/route/v1/driving/${userCoords[1]},${userCoords[0]};${point.lng},${point.lat}?overview=full&geometries=geojson&alternatives=true`;
             fetch(url)
                 .then(res => res.json())
                 .then(data => {
                     if (data.routes && data.routes.length > 0) {
-                        clearRoutePolyline();
-
-                        const route = data.routes[0];
-                        const coords = route.geometry.coordinates.map(c => [c[1], c[0]]);
-                        routeOutline = L.polyline(coords, { color: '#052e16', weight: 10, opacity: 0.85 }).addTo(map);
-                        routeLine = L.polyline(coords, { color: '#22c55e', weight: 6, opacity: 0.95 }).addTo(map);
-
-                        const rawSteps = route.legs?.[0]?.steps || [];
-                        navSteps = rawSteps.map(s => {
-                            const info = translateManeuver(s);
-                            return {
-                                lat: s.maneuver.location[1],
-                                lng: s.maneuver.location[0],
-                                icon: info.icon,
-                                instruction: info.text
-                            };
-                        });
-
-                        isNavigating = true;
-                        lastSpokenStepIndex = -1;
-                        document.getElementById('routeCard').classList.add('hidden');
-                        document.getElementById('topStandardHeader').classList.add('hidden');
-                        document.getElementById('activeNavBanner').classList.remove('hidden');
-
-                        // Hedef çevresindeki boş cepleri de görünür kıl
-                        enableParkModeAutomatically();
-
-                        if (coords.length > 1) {
-                            setTravelHeading(computeBearing(coords[0], coords[1]));
+                        if (data.routes.length > 1) {
+                            const altCoords = data.routes[1].geometry.coordinates.map(c => [c[1], c[0]]);
+                            altRouteLine = L.polyline(altCoords, { color: '#94a3b8', weight: 5, opacity: 0.75, dashArray: '6,8' }).addTo(map);
                         }
-                        isHeadingFollowActive = true;
-                        mapVisualHeading = travelHeading;
-                        map.flyTo(userCoords, 18, { duration: 0.6 });
-                        updateMapRotation();
-                        updateActiveNavigationProgress();
+
+                        const mainCoords = data.routes[0].geometry.coordinates.map(c => [c[1], c[0]]);
+                        routeOutline = L.polyline(mainCoords, { color: '#052e16', weight: 10, opacity: 0.85 }).addTo(map);
+                        routeLine = L.polyline(mainCoords, { color: '#22c55e', weight: 6, opacity: 0.95 }).addTo(map);
+
+                        const bounds = altRouteLine
+                            ? routeLine.getBounds().extend(altRouteLine.getBounds())
+                            : routeLine.getBounds();
+                        map.fitBounds(bounds, { padding: [90, 90] });
                     }
                 })
-                .catch(() => showToast("⚠️ Rota servisine ulaşılamadı.", "red"));
+                .catch(() => showToast("⚠️ Rota çizilemedi.", "red"));
         }
 
-        function updateActiveNavigationProgress() {
-            if (!isNavigating || !selectedSlot) return;
+        // "Başla" dendiğinde harita yakınlaşır ve aktif rota moduna geçer
+        function startSelectedRoute() {
+            if (!selectedPoint) return;
+            isRouteStarted = true;
 
-            const totalRemainingM = Math.round(map.distance(userCoords, [selectedSlot.lat, selectedSlot.lng]));
-            const remainingMin = Math.max(1, Math.ceil(totalRemainingM / 250));
-            document.getElementById('navRemainingSummary').innerText = `Hedefe kalan: ${totalRemainingM} m (~${remainingMin} dk)`;
+            document.getElementById('routeCard').classList.add('hidden');
+            document.getElementById('topStatusHeader').classList.add('hidden');
+            document.getElementById('activeRouteBar').classList.remove('hidden');
 
-            if (totalRemainingM <= 120) {
-                enableParkModeAutomatically();
-            }
+            const distM = Math.round(map.distance(userCoords, [selectedPoint.lat, selectedPoint.lng]));
+            const etaMin = Math.max(1, Math.ceil(distM / 250));
+            document.getElementById('activeRouteTitle').innerText = `▶ ${selectedPoint.title}`;
+            document.getElementById('activeRouteSub').innerText = `Kalan: ${distM} m • ~${etaMin} dk`;
 
-            if (totalRemainingM <= 18) {
-                document.getElementById('navTurnIcon').innerText = '🅿️';
-                document.getElementById('navStepDistance').innerText = 'PARK ZAMANI';
-                document.getElementById('navStepInstruction').innerText = 'Uygun alanı seçip "Park Et" butonuna basın';
-                if (lastSpokenStepIndex !== 999) {
-                    lastSpokenStepIndex = 999;
-                    speakAlert('Hedefe yaklaştınız. Uygun park alanını seçip aracınızı park edebilirsiniz.');
-                }
-                return;
-            }
-
-            let nextIndex = 0;
-            let minDist = Infinity;
-            navSteps.forEach((step, idx) => {
-                const d = map.distance(userCoords, [step.lat, step.lng]);
-                if (d < minDist) {
-                    minDist = d;
-                    nextIndex = idx;
-                }
-            });
-
-            if (minDist < 20 && nextIndex + 1 < navSteps.length) {
-                nextIndex += 1;
-            }
-
-            const currentStep = navSteps[nextIndex];
-            if (currentStep) {
-                const distToStep = Math.round(map.distance(userCoords, [currentStep.lat, currentStep.lng]));
-                document.getElementById('navTurnIcon').innerText = currentStep.icon;
-                document.getElementById('navStepDistance').innerText = `${distToStep} m sonra`;
-                document.getElementById('navStepInstruction').innerText = currentStep.instruction;
-
-                if (lastSpokenStepIndex !== nextIndex) {
-                    lastSpokenStepIndex = nextIndex;
-                    speakAlert(`${distToStep} metre sonra ${currentStep.instruction}`);
-                }
-            }
+            map.flyTo(userCoords, 19, { duration: 0.6 });
+            speakAlert("Rota başlatıldı.");
         }
 
-        function stopInAppNavigation() {
-            isNavigating = false;
-            navSteps = [];
-            lastSpokenStepIndex = -1;
-            document.getElementById('activeNavBanner').classList.add('hidden');
-            document.getElementById('topStandardHeader').classList.remove('hidden');
-            clearRoutePolyline();
-        }
-
-        function finalizeParking(spotCoords, labelText) {
-            parkedSlot = { lat: spotCoords[0], lng: spotCoords[1], label: labelText };
-
-            if (parkedMarker) {
-                map.removeLayer(parkedMarker);
+        // Seçili rotayı iptal edip kapatma
+        function finishRoute() {
+            isRouteStarted = false;
+            selectedPoint = null;
+            clearRoutes();
+            if (destinationMarker) {
+                map.removeLayer(destinationMarker);
+                destinationMarker = null;
             }
-            const parkedIcon = L.divIcon({
-                className: 'parked-pin',
-                html: `<div class="flex flex-col items-center">
-                         <div class="bg-emerald-500 text-zinc-950 text-[10px] font-extrabold px-2 py-0.5 rounded-full shadow-lg border border-white whitespace-nowrap">🅿️ PARK EDİLDİ</div>
-                         <div class="text-emerald-400 text-2xl drop-shadow">🚗</div>
-                       </div>`,
-                iconSize: [96, 44],
-                iconAnchor: [48, 44]
-            });
-            parkedMarker = L.marker(spotCoords, { icon: parkedIcon }).addTo(map);
-
-            // Seçilen demo cebi varsa listeden kaldır
-            if (selectedSlot && selectedSlot.isDemo) {
-                demoSlots = demoSlots.filter(s => s.id !== selectedSlot.id);
-                syncActiveSlots();
-            }
-
-            stopInAppNavigation();
-            closeRouteCard();
-            isHeadingFollowActive = false;
-            mapVisualHeading = 0;
-            updateMapRotation();
-
-            document.getElementById('parkStatusBadge').innerText = "Araç Park Edildi";
-            document.getElementById('parkStatusBadge').className = "text-emerald-400 font-bold";
-
-            showToast("🅿️ Aracınız GoPark üzerinden park edildi!", "green");
-            speakAlert("Aracınız park edildi. İyi günler dilerim.");
-        }
-
-        function parkAtSelectedSlot() {
-            if (!selectedSlot) {
-                parkAtCurrentLocation();
-                return;
-            }
-            finalizeParking([selectedSlot.lat, selectedSlot.lng], selectedSlot.title || 'Seçili Park Cebi');
-        }
-
-        function parkAtCurrentLocation() {
-            const coords = selectedSlot ? [selectedSlot.lat, selectedSlot.lng] : userCoords;
-            const title = selectedSlot ? (selectedSlot.title || 'Park Cebi') : 'Mevcut Konum';
-            finalizeParking(coords, title);
+            document.getElementById('routeCard').classList.add('hidden');
+            document.getElementById('activeRouteBar').classList.add('hidden');
+            document.getElementById('topStatusHeader').classList.remove('hidden');
         }
 
         function updateCount() {
@@ -908,7 +657,7 @@
         function showToast(message, type) {
             let toast = document.createElement('div');
             let bg = type === 'red' ? 'bg-red-900 border-red-500' : (type === 'amber' ? 'bg-amber-900 border-amber-500' : 'bg-green-900 border-green-500');
-            toast.className = `fixed top-36 left-4 right-4 max-w-md mx-auto z-40 ${bg} text-white px-4 py-3 rounded-2xl shadow-2xl border text-xs font-bold text-center`;
+            toast.className = `fixed top-28 left-4 right-4 max-w-md mx-auto z-40 ${bg} text-white px-4 py-3 rounded-2xl shadow-2xl border text-xs font-bold text-center`;
             toast.innerText = message;
             document.body.appendChild(toast);
             setTimeout(() => { toast.remove(); }, 3000);
