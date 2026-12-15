@@ -10,13 +10,34 @@
     <script src="https://cdn.tailwindcss.com"></script>
     <style>
         body { margin: 0; padding: 0; background-color: #09090b; color: #fff; font-family: sans-serif; }
-        #map { width: 100vw; height: 100vh; position: absolute; top: 0; left: 0; z-index: 1; }
+        #mapWrapper {
+            width: 100vw;
+            height: 100vh;
+            position: absolute;
+            top: 0;
+            left: 0;
+            z-index: 1;
+            overflow: hidden;
+            background-color: #18181b;
+        }
+        #map {
+            width: 140vmax;
+            height: 140vmax;
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%) rotate(0deg) scale(1);
+            transform-origin: center center;
+            transition: transform 0.35s ease-out;
+        }
         .leaflet-control-attribution { display: none !important; }
     </style>
 </head>
 <body class="overflow-hidden">
 
-    <div id="map"></div>
+    <div id="mapWrapper">
+        <div id="map"></div>
+    </div>
 
     <!-- Üst Durum ve Test Butonları -->
     <div class="absolute top-3 left-3 right-3 z-20 flex flex-col gap-2 max-w-2xl mx-auto">
@@ -83,10 +104,10 @@
         </div>
     </div>
 
-    <!-- Sağ Alt Odak Ok Tuşu ve Park Modu Butonu -->
+    <!-- Sağ Alt Yukarı Ok Tuşu ve Park Modu Butonu -->
     <div class="absolute bottom-6 right-6 z-20 flex flex-col items-end gap-2.5">
-        <button id="navArrowBtn" onclick="focusAndZoomToUser()" title="Konuma Odaklan ve Yakınlaş" aria-label="Konuma Odaklan ve Yakınlaş" class="w-12 h-12 rounded-full bg-zinc-900/95 hover:bg-zinc-800 text-sky-400 border border-white/20 shadow-2xl flex items-center justify-center text-xl font-bold active:scale-95 transition-all">
-            ➤
+        <button id="navArrowBtn" onclick="focusAndRotateToUser()" title="Yöne Döndür ve Yakınlaş" aria-label="Yöne Döndür ve Yakınlaş" class="w-12 h-12 rounded-full bg-zinc-900/95 hover:bg-zinc-800 text-sky-400 border border-white/20 shadow-2xl flex items-center justify-center text-2xl font-bold active:scale-95 transition-all">
+            ↑
         </button>
 
         <button id="parkModeBtn" onclick="toggleParkMode()" class="bg-zinc-900/95 hover:bg-zinc-800 text-white px-5 py-3.5 rounded-full shadow-2xl border border-white/20 flex items-center gap-3 active:scale-95 transition-all">
@@ -100,6 +121,9 @@
         const socket = io(SERVER_URL);
 
         let userCoords = [41.0082, 28.9784];
+        let prevCoords = null;
+        let currentHeading = 0;
+        let isHeadingFollowActive = false;
         let hasRealGPS = false;
         let selectedSlot = null;
         let isDarkMap = false;
@@ -144,6 +168,75 @@
         let routeLine = null;
         let userMarker = null;
 
+        function computeBearing(from, to) {
+            const toRad = deg => deg * Math.PI / 180;
+            const toDeg = rad => rad * 180 / Math.PI;
+            const lat1 = toRad(from[0]);
+            const lat2 = toRad(to[0]);
+            const dLng = toRad(to[1] - from[1]);
+            const y = Math.sin(dLng) * Math.cos(lat2);
+            const x = Math.cos(lat1) * Math.sin(lat2) - Math.sin(lat1) * Math.cos(lat2) * Math.cos(dLng);
+            return (toDeg(Math.atan2(y, x)) + 360) % 360;
+        }
+
+        function updateMapRotation() {
+            const mapEl = document.getElementById('map');
+            const arrowBtn = document.getElementById('navArrowBtn');
+            const mapAngle = isHeadingFollowActive ? -currentHeading : 0;
+            const scaleFactor = isHeadingFollowActive ? 1.15 : 1;
+            mapEl.style.transform = `translate(-50%, -50%) rotate(${mapAngle}deg) scale(${scaleFactor})`;
+
+            if (isHeadingFollowActive) {
+                arrowBtn.classList.add('ring-2', 'ring-sky-400', 'text-green-400');
+                arrowBtn.classList.remove('text-sky-400');
+            } else {
+                arrowBtn.classList.remove('ring-2', 'ring-sky-400', 'text-green-400');
+                arrowBtn.classList.add('text-sky-400');
+            }
+
+            if (userMarker) {
+                const indicatorEl = document.getElementById('userDirectionIndicator');
+                if (indicatorEl) {
+                    const pointerAngle = isHeadingFollowActive ? 0 : currentHeading;
+                    indicatorEl.style.transform = `translate(-50%, -100%) rotate(${pointerAngle}deg)`;
+                }
+            }
+        }
+
+        function initOrientationListener() {
+            window.addEventListener('deviceorientationabsolute', (event) => {
+                if (typeof event.alpha === 'number') {
+                    currentHeading = (360 - event.alpha) % 360;
+                    if (isHeadingFollowActive) updateMapRotation();
+                }
+            }, true);
+
+            window.addEventListener('deviceorientation', (event) => {
+                if (typeof event.webkitCompassHeading === 'number') {
+                    currentHeading = event.webkitCompassHeading;
+                    if (isHeadingFollowActive) updateMapRotation();
+                } else if (typeof event.alpha === 'number' && !isHeadingFollowActive) {
+                    currentHeading = (360 - event.alpha) % 360;
+                }
+            }, true);
+        }
+
+        initOrientationListener();
+
+        function createUserMarkerIcon() {
+            return L.divIcon({
+                className: 'user-pin',
+                html: `
+                    <div class="relative w-7 h-7 flex items-center justify-center">
+                        <div id="userDirectionIndicator" style="transform: translate(-50%, -100%) rotate(${currentHeading}deg); transform-origin: 50% 100%;" class="absolute top-1/2 left-1/2 w-0 h-0 border-l-[8px] border-l-transparent border-r-[8px] border-r-transparent border-b-[16px] border-b-sky-400/90 drop-shadow-[0_0_8px_rgba(56,189,248,0.9)] transition-transform duration-200"></div>
+                        <div class="relative z-10 w-4 h-4 bg-sky-400 rounded-full border-2 border-white shadow-[0_0_14px_rgba(56,189,248,1)]"></div>
+                    </div>
+                `,
+                iconSize: [28, 28],
+                iconAnchor: [14, 14]
+            });
+        }
+
         function generateNearbyDemoSlots() {
             const offsets = [
                 { id: 'demo-1', dLat: 0.0011, dLng: 0.0014, minutes: 1, confidence: '%97' },
@@ -176,25 +269,29 @@
                     const lat = position.coords.latitude;
                     const lng = position.coords.longitude;
                     const accuracy = position.coords.accuracy;
+                    const nextCoords = [lat, lng];
 
-                    userCoords = [lat, lng];
+                    if (typeof position.coords.heading === 'number' && !Number.isNaN(position.coords.heading)) {
+                        currentHeading = position.coords.heading;
+                    } else if (prevCoords && map.distance(prevCoords, nextCoords) > 3) {
+                        currentHeading = computeBearing(prevCoords, nextCoords);
+                    }
+
+                    prevCoords = userCoords;
+                    userCoords = nextCoords;
+
                     const statusEl = document.getElementById('gpsStatus');
                     statusEl.innerText = `GPS Aktif (±${Math.round(accuracy)}m)`;
                     statusEl.className = "text-green-400 font-semibold";
 
                     if (!userMarker) {
-                        const userIcon = L.divIcon({
-                            className: 'user-pin',
-                            html: `<div class="w-4 h-4 bg-sky-400 rounded-full border-2 border-white shadow-[0_0_16px_rgba(56,189,248,1)]"></div>`,
-                            iconSize: [16, 16],
-                            iconAnchor: [8, 8]
-                        });
-                        userMarker = L.marker(userCoords, { icon: userIcon }).addTo(map);
+                        userMarker = L.marker(userCoords, { icon: createUserMarkerIcon() }).addTo(map);
                         map.setView(userCoords, 17);
                     } else {
                         userMarker.setLatLng(userCoords);
                     }
                     hasRealGPS = true;
+                    updateMapRotation();
                 },
                 (err) => {
                     const statusEl = document.getElementById('gpsStatus');
@@ -212,17 +309,22 @@
 
         startGPSTracking();
 
-        function focusAndZoomToUser() {
+        function focusAndRotateToUser() {
             if (!hasRealGPS) {
                 startGPSTracking();
             }
-            const nextZoom = Math.max(map.getZoom(), 18);
-            map.flyTo(userCoords, nextZoom, { duration: 0.6 });
-            showToast("➤ Konumuna odaklanıldı ve yakınlaştırıldı.", "green");
+            isHeadingFollowActive = true;
+            const targetZoom = Math.max(map.getZoom(), 18);
+            map.flyTo(userCoords, targetZoom, { duration: 0.6 });
+            updateMapRotation();
+            showToast("↑ Yönüne çevrildi ve yakınlaştırıldı.", "green");
         }
 
         function centerOnUser() {
-            focusAndZoomToUser();
+            isHeadingFollowActive = false;
+            updateMapRotation();
+            map.flyTo(userCoords, 18, { duration: 0.6 });
+            showToast("🎯 Kuzey yönünde konumuna odaklanıldı.", "green");
         }
 
         socket.on('park_slots_updated', (incomingSlots) => {
