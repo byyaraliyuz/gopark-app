@@ -28,7 +28,7 @@
             left: 50%;
             transform: translate(-50%, -50%) rotate(0deg) scale(1);
             transform-origin: center center;
-            transition: transform 0.35s ease-out;
+            transition: transform 0.3s ease-out;
         }
         .leaflet-control-attribution { display: none !important; }
     </style>
@@ -104,10 +104,10 @@
         </div>
     </div>
 
-    <!-- Sağ Alt Yukarı Ok Tuşu ve Park Modu Butonu -->
+    <!-- Sağ Alt Kalın Hatlı Yukarı Ok Tuşu ve Park Modu Butonu -->
     <div class="absolute bottom-6 right-6 z-20 flex flex-col items-end gap-2.5">
-        <button id="navArrowBtn" onclick="focusAndRotateToUser()" title="Yöne Döndür ve Yakınlaş" aria-label="Yöne Döndür ve Yakınlaş" class="w-12 h-12 rounded-full bg-zinc-900/95 hover:bg-zinc-800 text-sky-400 border border-white/20 shadow-2xl flex items-center justify-center text-2xl font-bold active:scale-95 transition-all">
-            ↑
+        <button id="navArrowBtn" onclick="focusAndRotateToUser()" title="Yöne Döndür ve Yakınlaş" aria-label="Yöne Döndür ve Yakınlaş" class="w-12 h-12 rounded-full bg-zinc-900/95 hover:bg-zinc-800 text-sky-400 border border-white/20 shadow-2xl flex items-center justify-center active:scale-95 transition-all">
+            <span class="-rotate-90 text-xl font-black leading-none select-none">➤</span>
         </button>
 
         <button id="parkModeBtn" onclick="toggleParkMode()" class="bg-zinc-900/95 hover:bg-zinc-800 text-white px-5 py-3.5 rounded-full shadow-2xl border border-white/20 flex items-center gap-3 active:scale-95 transition-all">
@@ -123,6 +123,9 @@
         let userCoords = [41.0082, 28.9784];
         let prevCoords = null;
         let currentHeading = 0;
+        let visualHeading = 0;
+        let lastCompassUpdate = 0;
+        let isMovingByGPS = false;
         let isHeadingFollowActive = false;
         let hasRealGPS = false;
         let selectedSlot = null;
@@ -168,6 +171,14 @@
         let routeLine = null;
         let userMarker = null;
 
+        function normalizeAngle(deg) {
+            return ((deg % 360) + 360) % 360;
+        }
+
+        function shortestAngleDelta(fromDeg, toDeg) {
+            return ((toDeg - fromDeg + 540) % 360) - 180;
+        }
+
         function computeBearing(from, to) {
             const toRad = deg => deg * Math.PI / 180;
             const toDeg = rad => rad * 180 / Math.PI;
@@ -176,14 +187,24 @@
             const dLng = toRad(to[1] - from[1]);
             const y = Math.sin(dLng) * Math.cos(lat2);
             const x = Math.cos(lat1) * Math.sin(lat2) - Math.sin(lat1) * Math.cos(lat2) * Math.cos(dLng);
-            return (toDeg(Math.atan2(y, x)) + 360) % 360;
+            return normalizeAngle(toDeg(Math.atan2(y, x)));
+        }
+
+        function applySmoothedHeading(targetHeading, minStepDeg = 8) {
+            const cleanTarget = normalizeAngle(targetHeading);
+            const delta = shortestAngleDelta(currentHeading, cleanTarget);
+            if (Math.abs(delta) < minStepDeg) return;
+
+            currentHeading = normalizeAngle(currentHeading + delta * 0.35);
+            visualHeading = visualHeading + shortestAngleDelta(visualHeading, currentHeading);
+            updateMapRotation();
         }
 
         function updateMapRotation() {
             const mapEl = document.getElementById('map');
             const arrowBtn = document.getElementById('navArrowBtn');
-            const mapAngle = isHeadingFollowActive ? -currentHeading : 0;
-            const scaleFactor = isHeadingFollowActive ? 1.15 : 1;
+            const mapAngle = isHeadingFollowActive ? -visualHeading : 0;
+            const scaleFactor = isHeadingFollowActive ? 1.12 : 1;
             mapEl.style.transform = `translate(-50%, -50%) rotate(${mapAngle}deg) scale(${scaleFactor})`;
 
             if (isHeadingFollowActive) {
@@ -203,22 +224,30 @@
             }
         }
 
-        function initOrientationListener() {
-            window.addEventListener('deviceorientationabsolute', (event) => {
-                if (typeof event.alpha === 'number') {
-                    currentHeading = (360 - event.alpha) % 360;
-                    if (isHeadingFollowActive) updateMapRotation();
-                }
-            }, true);
+        function handleCompassEvent(event) {
+            if (!isHeadingFollowActive || isMovingByGPS) return;
+            const now = Date.now();
+            if (now - lastCompassUpdate < 180) return;
 
-            window.addEventListener('deviceorientation', (event) => {
-                if (typeof event.webkitCompassHeading === 'number') {
-                    currentHeading = event.webkitCompassHeading;
-                    if (isHeadingFollowActive) updateMapRotation();
-                } else if (typeof event.alpha === 'number' && !isHeadingFollowActive) {
-                    currentHeading = (360 - event.alpha) % 360;
-                }
-            }, true);
+            let rawHeading = null;
+            if (typeof event.webkitCompassHeading === 'number' && !Number.isNaN(event.webkitCompassHeading)) {
+                rawHeading = event.webkitCompassHeading;
+            } else if (typeof event.alpha === 'number' && !Number.isNaN(event.alpha)) {
+                const screenAngle = (window.screen && window.screen.orientation && typeof window.screen.orientation.angle === 'number')
+                    ? window.screen.orientation.angle
+                    : (typeof window.orientation === 'number' ? window.orientation : 0);
+                rawHeading = normalizeAngle(360 - event.alpha + screenAngle);
+            }
+
+            if (rawHeading !== null) {
+                lastCompassUpdate = now;
+                applySmoothedHeading(rawHeading, 10);
+            }
+        }
+
+        function initOrientationListener() {
+            window.addEventListener('deviceorientationabsolute', handleCompassEvent, true);
+            window.addEventListener('deviceorientation', handleCompassEvent, true);
         }
 
         initOrientationListener();
@@ -269,12 +298,18 @@
                     const lat = position.coords.latitude;
                     const lng = position.coords.longitude;
                     const accuracy = position.coords.accuracy;
+                    const speed = typeof position.coords.speed === 'number' ? position.coords.speed : 0;
                     const nextCoords = [lat, lng];
 
-                    if (typeof position.coords.heading === 'number' && !Number.isNaN(position.coords.heading)) {
-                        currentHeading = position.coords.heading;
-                    } else if (prevCoords && map.distance(prevCoords, nextCoords) > 3) {
-                        currentHeading = computeBearing(prevCoords, nextCoords);
+                    const movedMeters = prevCoords ? map.distance(prevCoords, nextCoords) : 0;
+                    if (typeof position.coords.heading === 'number' && !Number.isNaN(position.coords.heading) && speed > 1.2) {
+                        isMovingByGPS = true;
+                        applySmoothedHeading(position.coords.heading, 6);
+                    } else if (movedMeters > 12) {
+                        isMovingByGPS = true;
+                        applySmoothedHeading(computeBearing(prevCoords, nextCoords), 8);
+                    } else {
+                        isMovingByGPS = false;
                     }
 
                     prevCoords = userCoords;
@@ -317,11 +352,13 @@
             const targetZoom = Math.max(map.getZoom(), 18);
             map.flyTo(userCoords, targetZoom, { duration: 0.6 });
             updateMapRotation();
-            showToast("↑ Yönüne çevrildi ve yakınlaştırıldı.", "green");
+            showToast("➤ Yönüne çevrildi ve yakınlaştırıldı.", "green");
         }
 
         function centerOnUser() {
             isHeadingFollowActive = false;
+            currentHeading = 0;
+            visualHeading = 0;
             updateMapRotation();
             map.flyTo(userCoords, 18, { duration: 0.6 });
             showToast("🎯 Kuzey yönünde konumuna odaklanıldı.", "green");
