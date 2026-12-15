@@ -28,7 +28,7 @@
             left: 50%;
             transform: translate(-50%, -50%) rotate(0deg) scale(1);
             transform-origin: center center;
-            transition: transform 0.25s ease-out;
+            transition: transform 0.35s ease-out;
         }
         .leaflet-control-attribution { display: none !important; }
     </style>
@@ -122,11 +122,12 @@
 
         let userCoords = [41.0082, 28.9784];
         let prevCoords = null;
-        let currentHeading = 0;
-        let visualHeading = 0;
+        let compassHeading = 0;
+        let travelHeading = 0;
+        let mapVisualHeading = 0;
         let lastCompassUpdate = 0;
+        let hasAbsoluteCompass = false;
         let orientationListenersBound = false;
-        let hasCompassSignal = false;
         let isHeadingFollowActive = false;
         let hasRealGPS = false;
         let selectedSlot = null;
@@ -191,20 +192,22 @@
             return normalizeAngle(toDeg(Math.atan2(y, x)));
         }
 
-        function updateHeading(targetHeading, minStepDeg = 7, smoothing = 0.28) {
-            const cleanTarget = normalizeAngle(targetHeading);
-            const delta = shortestAngleDelta(currentHeading, cleanTarget);
-            if (Math.abs(delta) < minStepDeg) return;
+        function updateDirectionPointer() {
+            const indicatorEl = document.getElementById('userDirectionIndicator');
+            if (!indicatorEl) return;
 
-            currentHeading = normalizeAngle(currentHeading + delta * smoothing);
-            visualHeading = visualHeading + shortestAngleDelta(visualHeading, currentHeading);
-            updateMapRotation();
+            if (isHeadingFollowActive) {
+                const diffFromMap = shortestAngleDelta(travelHeading, compassHeading);
+                indicatorEl.style.transform = `translate(-50%, -100%) rotate(${diffFromMap}deg)`;
+            } else {
+                indicatorEl.style.transform = `translate(-50%, -100%) rotate(${compassHeading}deg)`;
+            }
         }
 
         function updateMapRotation() {
             const mapEl = document.getElementById('map');
             const arrowBtn = document.getElementById('navArrowBtn');
-            const mapAngle = isHeadingFollowActive ? -visualHeading : 0;
+            const mapAngle = isHeadingFollowActive ? -mapVisualHeading : 0;
             const scaleFactor = isHeadingFollowActive ? 1.22 : 1;
             mapEl.style.transform = `translate(-50%, -50%) rotate(${mapAngle}deg) scale(${scaleFactor})`;
 
@@ -216,41 +219,55 @@
                 arrowBtn.classList.add('text-sky-400');
             }
 
-            if (userMarker) {
-                const indicatorEl = document.getElementById('userDirectionIndicator');
-                if (indicatorEl) {
-                    const pointerAngle = isHeadingFollowActive ? 0 : currentHeading;
-                    indicatorEl.style.transform = `translate(-50%, -100%) rotate(${pointerAngle}deg)`;
-                }
-            }
+            updateDirectionPointer();
         }
 
-        function handleCompassEvent(event) {
-            const now = Date.now();
-            if (now - lastCompassUpdate < 220) return;
-
-            let rawHeading = null;
+        function parseCompassHeading(event, isAbsoluteSource) {
             if (typeof event.webkitCompassHeading === 'number' && !Number.isNaN(event.webkitCompassHeading)) {
-                rawHeading = event.webkitCompassHeading;
-            } else if (typeof event.alpha === 'number' && !Number.isNaN(event.alpha)) {
-                const screenAngle = (window.screen && window.screen.orientation && typeof window.screen.orientation.angle === 'number')
-                    ? window.screen.orientation.angle
-                    : (typeof window.orientation === 'number' ? window.orientation : 0);
-                rawHeading = normalizeAngle(360 - event.alpha + screenAngle);
+                return event.webkitCompassHeading;
             }
+            if (typeof event.alpha === 'number' && !Number.isNaN(event.alpha)) {
+                if (isAbsoluteSource || event.absolute === true) {
+                    const screenAngle = (window.screen && window.screen.orientation && typeof window.screen.orientation.angle === 'number')
+                        ? window.screen.orientation.angle
+                        : (typeof window.orientation === 'number' ? window.orientation : 0);
+                    return normalizeAngle(360 - event.alpha + screenAngle);
+                }
+            }
+            return null;
+        }
 
-            if (rawHeading !== null) {
-                hasCompassSignal = true;
-                lastCompassUpdate = now;
-                updateHeading(rawHeading, 7, 0.28);
-            }
+        function handleAbsoluteOrientation(event) {
+            const raw = parseCompassHeading(event, true);
+            if (raw === null) return;
+            hasAbsoluteCompass = true;
+            applyCompassSample(raw);
+        }
+
+        function handleFallbackOrientation(event) {
+            if (hasAbsoluteCompass) return;
+            const raw = parseCompassHeading(event, false);
+            if (raw === null) return;
+            applyCompassSample(raw);
+        }
+
+        function applyCompassSample(rawHeading) {
+            const now = Date.now();
+            if (now - lastCompassUpdate < 450) return;
+
+            const delta = shortestAngleDelta(compassHeading, rawHeading);
+            if (Math.abs(delta) < 18) return;
+
+            lastCompassUpdate = now;
+            compassHeading = normalizeAngle(compassHeading + delta * 0.35);
+            updateDirectionPointer();
         }
 
         function bindOrientationListeners() {
             if (orientationListenersBound) return;
             orientationListenersBound = true;
-            window.addEventListener('deviceorientationabsolute', handleCompassEvent, true);
-            window.addEventListener('deviceorientation', handleCompassEvent, true);
+            window.addEventListener('deviceorientationabsolute', handleAbsoluteOrientation, true);
+            window.addEventListener('deviceorientation', handleFallbackOrientation, true);
         }
 
         async function requestCompassPermissionIfNeeded() {
@@ -273,7 +290,7 @@
                 className: 'user-pin',
                 html: `
                     <div class="relative w-7 h-7 flex items-center justify-center">
-                        <div id="userDirectionIndicator" style="transform: translate(-50%, -100%) rotate(${currentHeading}deg); transform-origin: 50% 100%;" class="absolute top-1/2 left-1/2 w-0 h-0 border-l-[8px] border-l-transparent border-r-[8px] border-r-transparent border-b-[16px] border-b-sky-400/90 drop-shadow-[0_0_8px_rgba(56,189,248,0.9)] transition-transform duration-200"></div>
+                        <div id="userDirectionIndicator" style="transform: translate(-50%, -100%) rotate(${compassHeading}deg); transform-origin: 50% 100%;" class="absolute top-1/2 left-1/2 w-0 h-0 border-l-[8px] border-l-transparent border-r-[8px] border-r-transparent border-b-[16px] border-b-sky-400/90 drop-shadow-[0_0_8px_rgba(56,189,248,0.9)] transition-transform duration-300"></div>
                         <div class="relative z-10 w-4 h-4 bg-sky-400 rounded-full border-2 border-white shadow-[0_0_14px_rgba(56,189,248,1)]"></div>
                     </div>
                 `,
@@ -304,6 +321,21 @@
             renderSlots();
         }
 
+        function setTravelHeading(nextHeading) {
+            const clean = normalizeAngle(nextHeading);
+            const delta = shortestAngleDelta(travelHeading, clean);
+            if (Math.abs(delta) < 10) return;
+
+            travelHeading = normalizeAngle(travelHeading + delta * 0.5);
+            compassHeading = travelHeading;
+            mapVisualHeading = mapVisualHeading + shortestAngleDelta(mapVisualHeading, travelHeading);
+            if (isHeadingFollowActive) {
+                updateMapRotation();
+            } else {
+                updateDirectionPointer();
+            }
+        }
+
         function startGPSTracking() {
             if (!("geolocation" in navigator)) {
                 document.getElementById('gpsStatus').innerText = "GPS Desteklenmiyor";
@@ -319,9 +351,9 @@
 
                     const movedMeters = prevCoords ? map.distance(prevCoords, nextCoords) : 0;
                     if (typeof position.coords.heading === 'number' && !Number.isNaN(position.coords.heading) && speed > 1.5) {
-                        updateHeading(position.coords.heading, 6, 0.35);
+                        setTravelHeading(position.coords.heading);
                     } else if (movedMeters > 12) {
-                        updateHeading(computeBearing(prevCoords, nextCoords), 8, 0.35);
+                        setTravelHeading(computeBearing(prevCoords, nextCoords));
                     }
 
                     prevCoords = userCoords;
@@ -338,7 +370,6 @@
                         userMarker.setLatLng(userCoords);
                     }
                     hasRealGPS = true;
-                    updateMapRotation();
                 },
                 (err) => {
                     const statusEl = document.getElementById('gpsStatus');
@@ -362,13 +393,16 @@
                 startGPSTracking();
             }
             isHeadingFollowActive = true;
+            travelHeading = compassHeading;
+            mapVisualHeading = travelHeading;
             map.flyTo(userCoords, 19, { duration: 0.6 });
             updateMapRotation();
-            showToast("➤ Pusula takibi açık ve yakınlaştırıldı.", "green");
+            showToast("➤ Konuma yakınlaşıldı ve gidiş yönüne kilitlendi.", "green");
         }
 
         function centerOnUser() {
             isHeadingFollowActive = false;
+            mapVisualHeading = 0;
             updateMapRotation();
             map.flyTo(userCoords, 19, { duration: 0.6 });
             showToast("🎯 Kuzey yönünde konumuna odaklanıldı.", "green");
