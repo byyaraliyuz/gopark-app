@@ -181,7 +181,12 @@
 
     <script>
         const SERVER_URL = 'https://gopark-api.onrender.com';
-        const socket = io(SERVER_URL);
+        let socket = null;
+        try {
+            if (typeof io === 'function') {
+                socket = io(SERVER_URL);
+            }
+        } catch (e) {}
 
         let userCoords = [41.0082, 28.9784];
         let prevCoords = null;
@@ -191,7 +196,6 @@
         let isRouteStarted = false;
         let isDarkMap = false;
 
-        // Parmakla serbest döndürme açısı
         let mapRotationDeg = 0;
         let touchStartAngle = null;
         let touchStartRotation = 0;
@@ -202,15 +206,13 @@
         let altRouteLine = null;
         let userMarker = null;
 
-        // Uygulama açılışında Park Modu KAPALI başlar
         let isParkModeActive = false;
         let serverSlots = [];
         let demoSlots = [];
         let activeSlots = [];
-        let markersLayer = null;
 
         var map = L.map('map', { zoomControl: false }).setView(userCoords, 17);
-        markersLayer = L.layerGroup().addTo(map);
+        const markersLayer = L.layerGroup().addTo(map);
 
         const darkBaseLayer = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}', {
             maxZoom: 19,
@@ -224,11 +226,11 @@
 
         function applyMapTheme() {
             if (isDarkMap) {
-                map.removeLayer(lightTileLayer);
+                if (map.hasLayer(lightTileLayer)) map.removeLayer(lightTileLayer);
                 darkBaseLayer.addTo(map);
                 document.getElementById('themeToggleBtn').innerText = '☀️ Gündüz';
             } else {
-                map.removeLayer(darkBaseLayer);
+                if (map.hasLayer(darkBaseLayer)) map.removeLayer(darkBaseLayer);
                 lightTileLayer.addTo(map);
                 document.getElementById('themeToggleBtn').innerText = '🌙 Koyu';
             }
@@ -451,4 +453,339 @@
 
         function centerOnUser() {
             mapRotationDeg = 0;
-            applyMap
+            applyMapTransform();
+            map.flyTo(userCoords, 18, { duration: 0.5 });
+            showToast("🎯 Konumuna odaklanıldı.", "green");
+        }
+
+        function updateParkSignUI() {
+            const circle = document.getElementById('parkSignCircle');
+            const letter = document.getElementById('parkSignLetter');
+            const slash = document.getElementById('parkSignSlash');
+            const caption = document.getElementById('parkSignCaption');
+
+            if (isParkModeActive) {
+                circle.className = "relative w-14 h-14 rounded-full bg-emerald-950/95 border-2 border-emerald-400 shadow-2xl flex items-center justify-center overflow-hidden transition-all";
+                letter.className = "text-3xl font-black text-emerald-300 leading-none";
+                slash.classList.add('hidden');
+                caption.innerText = "Park Modu";
+                caption.className = "text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-950/95 text-emerald-300 border border-emerald-400/40 shadow";
+            } else {
+                circle.className = "relative w-14 h-14 rounded-full bg-zinc-900/95 border-2 border-amber-400 shadow-2xl flex items-center justify-center overflow-hidden transition-all";
+                letter.className = "text-3xl font-black text-amber-400 leading-none";
+                slash.classList.remove('hidden');
+                caption.innerText = "Park Modu";
+                caption.className = "text-[10px] font-bold px-2 py-0.5 rounded-full bg-zinc-900/95 text-gray-300 border border-white/15 shadow";
+            }
+        }
+
+        function toggleParkMode() {
+            isParkModeActive = !isParkModeActive;
+            updateParkSignUI();
+
+            if (isParkModeActive) {
+                const ref = selectedPoint ? [selectedPoint.lat, selectedPoint.lng] : userCoords;
+                demoSlots = generateNearbyDemoSlots(ref);
+                speakAlert("Park modu açık.");
+            } else {
+                demoSlots = [];
+                if (selectedPoint && !selectedPoint.isDestination) {
+                    finishRoute();
+                }
+                speakAlert("Park modu kapalı.");
+            }
+            syncActiveSlots();
+        }
+
+        if (socket) {
+            socket.on('park_slots_updated', (incomingSlots) => {
+                const now = Date.now();
+                serverSlots = incomingSlots.map(slot => {
+                    const diffMs = now - slot.timestamp;
+                    const minutes = Math.floor(diffMs / 60000);
+                    return {
+                        id: slot.id,
+                        lat: slot.lat,
+                        lng: slot.lng,
+                        minutes: minutes < 0 ? 0 : minutes,
+                        confidence: slot.confidence,
+                        isDemo: false,
+                        isDestination: false
+                    };
+                });
+                syncActiveSlots();
+            });
+        }
+
+        function simulateDeparture(isCleanGPS) {
+            if (!isCleanGPS) {
+                showToast("⚠️ Sapma Algılandı: Tünel/Zayıf GPS filtrelendi!", "red");
+                speakAlert("Zayıf GPS sinyali engellendi.");
+                return;
+            }
+
+            const slotData = {
+                lat: userCoords[0] + (Math.random() - 0.5) * 0.0025,
+                lng: userCoords[1] + (Math.random() - 0.5) * 0.0025,
+                confidence: "%96"
+            };
+
+            fetch(`${SERVER_URL}/api/slots/report`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(slotData)
+            })
+            .then(res => res.json())
+            .then(() => {
+                showToast("🟢 Konumunun yakınına park yeri bildirildi!", "green");
+                speakAlert("Yakınınızda boş park yeri algılandı.");
+            })
+            .catch(() => showToast("🔴 Sunucuya bağlanılamadı!", "red"));
+        }
+
+        function renderSlots() {
+            markersLayer.clearLayers();
+            if (!isParkModeActive) return;
+
+            activeSlots.forEach(slot => {
+                let colorClass = slot.minutes >= 3 ? 'bg-amber-600 border-amber-300' : 'bg-green-700 border-green-300';
+
+                let customIcon = L.divIcon({
+                    className: 'custom-pin',
+                    html: `<div class="flex flex-col items-center">
+                             <div class="${colorClass} text-white text-[10px] font-bold px-2 py-0.5 rounded-full shadow-lg border">${slot.minutes} dk</div>
+                             <div class="text-green-400 text-2xl drop-shadow">📍</div>
+                           </div>`,
+                    iconSize: [40, 50],
+                    iconAnchor: [20, 50]
+                });
+
+                let marker = L.marker([slot.lat, slot.lng], { icon: customIcon });
+                marker.on('click', () => {
+                    previewPointAndRoute({
+                        id: slot.id,
+                        lat: slot.lat,
+                        lng: slot.lng,
+                        title: `Sokak Park Yeri (${slot.minutes} dk)`,
+                        sub: `${slot.confidence} Güven`,
+                        isDestination: false
+                    });
+                });
+                markersLayer.addLayer(marker);
+            });
+        }
+
+        function searchDestination(overrideQuery) {
+            const inputEl = document.getElementById('searchInput');
+            const query = (typeof overrideQuery === 'string' ? overrideQuery : inputEl.value).trim();
+            if (!query) {
+                showToast("🔍 Bir adres veya yer adı yazın.", "amber");
+                return;
+            }
+
+            const resultsBox = document.getElementById('searchResultsBox');
+            resultsBox.innerHTML = `<div class="p-2.5 text-xs text-gray-300">Aranıyor...</div>`;
+            resultsBox.classList.remove('hidden');
+
+            const url = `https://nominatim.openstreetmap.org/search?format=json&limit=4&accept-language=tr&q=${encodeURIComponent(query)}`;
+            fetch(url)
+                .then(res => res.json())
+                .then(items => {
+                    if (!items || items.length === 0) {
+                        resultsBox.innerHTML = `<div class="p-2.5 text-xs text-amber-300">Sonuç bulunamadı.</div>`;
+                        return;
+                    }
+
+                    resultsBox.innerHTML = '';
+                    items.forEach(item => {
+                        const title = item.display_name.split(',')[0];
+                        const row = document.createElement('button');
+                        row.type = 'button';
+                        row.className = 'w-full text-left p-2.5 hover:bg-zinc-800 active:bg-zinc-700 transition flex flex-col gap-0.5';
+                        row.innerHTML = `
+                            <span class="text-xs font-bold text-white truncate">📍 ${title}</span>
+                            <span class="text-[10px] text-gray-400 truncate">${item.display_name}</span>
+                        `;
+                        row.onclick = () => {
+                            resultsBox.classList.add('hidden');
+                            previewPointAndRoute({
+                                id: 'dest-' + Date.now(),
+                                lat: parseFloat(item.lat),
+                                lng: parseFloat(item.lon),
+                                title: title,
+                                sub: item.display_name,
+                                isDestination: true
+                            });
+                        };
+                        resultsBox.appendChild(row);
+                    });
+                })
+                .catch(() => {
+                    resultsBox.innerHTML = `<div class="p-2.5 text-xs text-red-300">Arama servisine ulaşılamadı.</div>`;
+                });
+        }
+
+        function startVoiceSearch() {
+            const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+            if (!SpeechRecognition) {
+                showToast("⚠️ Tarayıcı sesli aramayı desteklemiyor.", "amber");
+                return;
+            }
+
+            try {
+                const btn = document.getElementById('voiceSearchBtn');
+                const recognition = new SpeechRecognition();
+                recognition.lang = 'tr-TR';
+                recognition.interimResults = false;
+                recognition.maxAlternatives = 1;
+
+                btn.classList.add('ring-2', 'ring-emerald-400', 'bg-emerald-950');
+                showToast("🎤 Dinleniyor...", "green");
+
+                recognition.onresult = (event) => {
+                    const spokenText = event.results[0][0].transcript;
+                    document.getElementById('searchInput').value = spokenText;
+                    searchDestination(spokenText);
+                };
+
+                recognition.onerror = () => {
+                    showToast("⚠️ Ses algılanamadı.", "red");
+                };
+
+                recognition.onend = () => {
+                    btn.classList.remove('ring-2', 'ring-emerald-400', 'bg-emerald-950');
+                };
+
+                recognition.start();
+            } catch (e) {
+                showToast("⚠️ Sesli arama başlatılamadı.", "amber");
+            }
+        }
+
+        function clearRoutes() {
+            if (routeLine) { map.removeLayer(routeLine); routeLine = null; }
+            if (routeOutline) { map.removeLayer(routeOutline); routeOutline = null; }
+            if (altRouteLine) { map.removeLayer(altRouteLine); altRouteLine = null; }
+        }
+
+        function previewPointAndRoute(point) {
+            selectedPoint = point;
+            isRouteStarted = false;
+            refreshUserMarkerType();
+            clearRoutes();
+
+            if (destinationMarker) {
+                map.removeLayer(destinationMarker);
+                destinationMarker = null;
+            }
+
+            if (point.isDestination) {
+                const destIcon = L.divIcon({
+                    className: 'dest-pin',
+                    html: `<div class="flex flex-col items-center">
+                             <div class="bg-sky-600 text-white text-[10px] font-bold px-2 py-0.5 rounded-full shadow-lg border border-sky-200 whitespace-nowrap">${point.title}</div>
+                             <div class="text-sky-400 text-2xl drop-shadow">🏁</div>
+                           </div>`,
+                    iconSize: [90, 44],
+                    iconAnchor: [45, 44]
+                });
+                destinationMarker = L.marker([point.lat, point.lng], { icon: destIcon }).addTo(map);
+            }
+
+            const directMeters = map.distance(userCoords, [point.lat, point.lng]);
+            const fallbackSec = (directMeters / 1000 / 50) * 3600;
+            document.getElementById('cardTitle').innerText = point.title;
+            document.getElementById('cardSub').innerText = formatDistanceAndDuration(directMeters, fallbackSec);
+            document.getElementById('cardStartRow').classList.remove('hidden');
+            document.getElementById('routeCard').classList.remove('hidden');
+
+            const url = `https://router.project-osrm.org/route/v1/driving/${userCoords[1]},${userCoords[0]};${point.lng},${point.lat}?overview=full&geometries=geojson&alternatives=true`;
+            fetch(url)
+                .then(res => res.json())
+                .then(data => {
+                    if (data.routes && data.routes.length > 0) {
+                        const mainRoute = data.routes[0];
+                        document.getElementById('cardSub').innerText = formatDistanceAndDuration(mainRoute.distance, mainRoute.duration);
+
+                        if (data.routes.length > 1) {
+                            const altCoords = data.routes[1].geometry.coordinates.map(c => [c[1], c[0]]);
+                            altRouteLine = L.polyline(altCoords, { color: '#94a3b8', weight: 5, opacity: 0.75, dashArray: '6,8' }).addTo(map);
+                        }
+
+                        const mainCoords = mainRoute.geometry.coordinates.map(c => [c[1], c[0]]);
+                        routeOutline = L.polyline(mainCoords, { color: '#052e16', weight: 10, opacity: 0.85 }).addTo(map);
+                        routeLine = L.polyline(mainCoords, { color: '#22c55e', weight: 6, opacity: 0.95 }).addTo(map);
+
+                        const bounds = altRouteLine
+                            ? routeLine.getBounds().extend(altRouteLine.getBounds())
+                            : routeLine.getBounds();
+                        map.fitBounds(bounds, { padding: [90, 90] });
+                    }
+                })
+                .catch(() => showToast("⚠️ Rota çizilemedi.", "red"));
+        }
+
+        function startSelectedRoute() {
+            if (!selectedPoint) return;
+            isRouteStarted = true;
+
+            if (routeLine) {
+                const latLngs = routeLine.getLatLngs();
+                if (latLngs && latLngs.length > 1) {
+                    userHeadingDeg = computeBearing([latLngs[0].lat, latLngs[0].lng], [latLngs[1].lat, latLngs[1].lng]);
+                }
+            }
+
+            refreshUserMarkerType();
+            document.getElementById('cardStartRow').classList.add('hidden');
+            document.getElementById('searchBarContainer').classList.add('hidden');
+            document.getElementById('searchResultsBox').classList.add('hidden');
+
+            const distM = map.distance(userCoords, [selectedPoint.lat, selectedPoint.lng]);
+            const estSec = (distM / 1000 / 50) * 3600;
+            document.getElementById('cardSub').innerText = `Kalan: ${formatDistanceAndDuration(distM, estSec)}`;
+
+            map.flyTo(userCoords, 19, { duration: 0.6 });
+            speakAlert("Rota başlatıldı.");
+        }
+
+        function finishRoute() {
+            isRouteStarted = false;
+            selectedPoint = null;
+            refreshUserMarkerType();
+            clearRoutes();
+            if (destinationMarker) {
+                map.removeLayer(destinationMarker);
+                destinationMarker = null;
+            }
+            document.getElementById('routeCard').classList.add('hidden');
+            document.getElementById('cardStartRow').classList.remove('hidden');
+            document.getElementById('searchBarContainer').classList.remove('hidden');
+        }
+
+        function updateCount() {
+            document.getElementById('slotCount').innerText = activeSlots.length;
+        }
+
+        function speakAlert(text) {
+            try {
+                if ('speechSynthesis' in window) {
+                    window.speechSynthesis.cancel();
+                    let utterance = new SpeechSynthesisUtterance(text);
+                    utterance.lang = 'tr-TR';
+                    window.speechSynthesis.speak(utterance);
+                }
+            } catch (e) {}
+        }
+
+        function showToast(message, type) {
+            let toast = document.createElement('div');
+            let bg = type === 'red' ? 'bg-red-900 border-red-500' : (type === 'amber' ? 'bg-amber-900 border-amber-500' : 'bg-green-900 border-green-500');
+            toast.className = `fixed top-28 left-4 right-4 max-w-md mx-auto z-40 ${bg} text-white px-4 py-3 rounded-2xl shadow-2xl border text-xs font-bold text-center`;
+            toast.innerText = message;
+            document.body.appendChild(toast);
+            setTimeout(() => { toast.remove(); }, 3000);
+        }
+    </script>
+</body>
+</html>
