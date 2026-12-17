@@ -189,13 +189,23 @@
         } catch (e) {}
 
         let userCoords = [41.0082, 28.9784];
-        let prevCoords = null;
+        let lastStableCoords = null;
         let userHeadingDeg = 0;
         let hasRealGPS = false;
         let selectedPoint = null;
         let isRouteStarted = false;
         let isDarkMap = false;
 
+        // Rota ve canlı takip durumları
+        let activeRouteCoords = [];
+        let lastRerouteTime = 0;
+
+        // Pasif çıkış algılama durumları
+        let stationaryAnchor = null;
+        let stationarySince = null;
+        let lastAutoDepartureTime = 0;
+
+        // Parmakla serbest döndürme açısı
         let mapRotationDeg = 0;
         let touchStartAngle = null;
         let touchStartRotation = 0;
@@ -206,9 +216,12 @@
         let altRouteLine = null;
         let userMarker = null;
 
+        // Uygulama açılışında Park Modu KAPALI başlar
         let isParkModeActive = false;
         let serverSlots = [];
-        let demoSlots = [];
+        let localDetectedSlots = [];
+        let osmParkingSlots = [];
+        let lastOsmQueryCoords = null;
         let activeSlots = [];
 
         var map = L.map('map', { zoomControl: false }).setView(userCoords, 17);
@@ -269,6 +282,22 @@
             return `${formatDistance(distMeters)} • ${formatDurationSaDk(durationSec)}`;
         }
 
+        function normalizeAngle(deg) {
+            return ((deg % 360) + 360) % 360;
+        }
+
+        function shortestAngleDelta(fromDeg, toDeg) {
+            return ((toDeg - fromDeg + 540) % 360) - 180;
+        }
+
+        function smoothHeadingUpdate(targetDeg, alpha = 0.35) {
+            const cleanTarget = normalizeAngle(targetDeg);
+            const delta = shortestAngleDelta(userHeadingDeg, cleanTarget);
+            if (Math.abs(delta) < 3) return;
+            userHeadingDeg = normalizeAngle(userHeadingDeg + delta * alpha);
+            updateUserMarkerVisual();
+        }
+
         function applyMapTransform() {
             const mapEl = document.getElementById('map');
             mapEl.style.transform = `translate(-50%, -50%) rotate(${mapRotationDeg}deg)`;
@@ -283,7 +312,7 @@
             const dLng = toRad(to[1] - from[1]);
             const y = Math.sin(dLng) * Math.cos(lat2);
             const x = Math.cos(lat1) * Math.sin(lat2) - Math.sin(lat1) * Math.cos(lat2) * Math.cos(dLng);
-            return (((toDeg(Math.atan2(y, x))) % 360) + 360) % 360;
+            return normalizeAngle(toDeg(Math.atan2(y, x)));
         }
 
         function createUserMarkerIcon() {
@@ -365,26 +394,175 @@
             }
         }, { passive: true });
 
-        function generateNearbyDemoSlots(center = userCoords) {
-            const offsets = [
-                { id: 'demo-1', dLat: 0.0009, dLng: 0.0012, minutes: 1, confidence: '%97' },
-                { id: 'demo-2', dLat: -0.0011, dLng: 0.0008, minutes: 2, confidence: '%94' },
-                { id: 'demo-3', dLat: 0.0007, dLng: -0.0013, minutes: 4, confidence: '%91' }
-            ];
-            return offsets.map(o => ({
-                id: o.id,
-                lat: center[0] + o.dLat,
-                lng: center[1] + o.dLng,
-                minutes: o.minutes,
-                confidence: o.confidence,
-                isDemo: true
-            }));
-        }
-
         function syncActiveSlots() {
-            activeSlots = isParkModeActive ? [...demoSlots, ...serverSlots] : [...serverSlots];
+            activeSlots = isParkModeActive
+                ? [...serverSlots, ...localDetectedSlots, ...osmParkingSlots]
+                : [...serverSlots, ...localDetectedSlots];
             updateCount();
             renderSlots();
+        }
+
+        function fetchNearbyOpenParkingLots(center = userCoords, force = false) {
+            if (!force && lastOsmQueryCoords && map.distance(lastOsmQueryCoords, center) < 400) {
+                return;
+            }
+            lastOsmQueryCoords = [center[0], center[1]];
+
+            const query = `[out:json][timeout:10];(node["amenity"="parking"](around:1200,${center[0]},${center[1]});way["amenity"="parking"](around:1200,${center[0]},${center[1]}););out center 25;`;
+            const url = `https://overpass-api.de/api/interpreter?data=${encodeURIComponent(query)}`;
+
+            fetch(url)
+                .then(res => res.json())
+                .then(data => {
+                    if (!data || !Array.isArray(data.elements)) return;
+                    osmParkingSlots = data.elements
+                        .map((el, idx) => {
+                            const lat = typeof el.lat === 'number' ? el.lat : el.center?.lat;
+                            const lng = typeof el.lon === 'number' ? el.lon : el.center?.lon;
+                            if (typeof lat !== 'number' || typeof lng !== 'number') return null;
+                            const name = el.tags?.name || 'Açık Otopark';
+                            return {
+                                id: `osm-${el.id || idx}`,
+                                lat,
+                                lng,
+                                name,
+                                isOpenLot: true,
+                                isDestination: false
+                            };
+                        })
+                        .filter(Boolean);
+                    syncActiveSlots();
+                })
+                .catch(() => {});
+        }
+
+        function publishSlotReport(slotData, isAutoDeparture = false) {
+            const localEntry = {
+                id: 'local-' + Date.now(),
+                lat: slotData.lat,
+                lng: slotData.lng,
+                minutes: 0,
+                confidence: slotData.confidence || '%95',
+                isAutoDeparture,
+                isDestination: false
+            };
+            localDetectedSlots = [localEntry, ...localDetectedSlots.slice(0, 14)];
+            syncActiveSlots();
+
+            fetch(`${SERVER_URL}/api/slots/report`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(slotData)
+            })
+            .then(res => res.json())
+            .then(() => {
+                if (isAutoDeparture) {
+                    showToast("🅿️ Ayrıldığın nokta otomatik park cebi olarak bildirildi!", "green");
+                    speakAlert("Ayrıldığınız nokta boş park yeri olarak paylaşıldı.");
+                } else {
+                    showToast("🟢 Konumunun yakınına park yeri bildirildi!", "green");
+                    speakAlert("Yakınınızda boş park yeri algılandı.");
+                }
+            })
+            .catch(() => {
+                if (isAutoDeparture) {
+                    showToast("🅿️ Çıkış algılandı, yerel park cebi eklendi.", "amber");
+                } else {
+                    showToast("🔴 Sunucuya bağlanılamadı, yerel cep eklendi.", "amber");
+                }
+            });
+        }
+
+        function evaluatePassiveDeparture(nextCoords, speedMps) {
+            const now = Date.now();
+            if (!stationaryAnchor) {
+                stationaryAnchor = nextCoords;
+                stationarySince = now;
+                return;
+            }
+
+            const distFromAnchor = map.distance(stationaryAnchor, nextCoords);
+            const dwellSec = (now - stationarySince) / 1000;
+
+            if (distFromAnchor <= 16) {
+                // Hareketsiz / park halinde bekleniyor
+                return;
+            }
+
+            // Daha önce en az 40 sn sabit durulduysa ve şimdi > 25 m uzaklaşıldıysa çıkış algıla
+            if (dwellSec >= 40 && distFromAnchor > 25 && speedMps > 2.2 && (now - lastAutoDepartureTime) > 120000) {
+                lastAutoDepartureTime = now;
+                const departedSpot = [stationaryAnchor[0], stationaryAnchor[1]];
+                stationaryAnchor = nextCoords;
+                stationarySince = now;
+
+                publishSlotReport({
+                    lat: departedSpot[0],
+                    lng: departedSpot[1],
+                    confidence: '%95'
+                }, true);
+            } else if (distFromAnchor > 35) {
+                stationaryAnchor = nextCoords;
+                stationarySince = now;
+            }
+        }
+
+        function getClosestRouteBearing(coords) {
+            if (!activeRouteCoords || activeRouteCoords.length < 2) return null;
+            let bestIdx = 0;
+            let bestDist = Infinity;
+            for (let i = 0; i < activeRouteCoords.length; i++) {
+                const d = map.distance(coords, activeRouteCoords[i]);
+                if (d < bestDist) {
+                    bestDist = d;
+                    bestIdx = i;
+                }
+            }
+            const nextIdx = Math.min(activeRouteCoords.length - 1, bestIdx + 2);
+            if (nextIdx === bestIdx) return null;
+            return computeBearing(activeRouteCoords[bestIdx], activeRouteCoords[nextIdx]);
+        }
+
+        function getDistanceToActiveRouteMeters(coords) {
+            if (!activeRouteCoords || activeRouteCoords.length === 0) return 0;
+            let minDist = Infinity;
+            for (let i = 0; i < activeRouteCoords.length; i++) {
+                const d = map.distance(coords, activeRouteCoords[i]);
+                if (d < minDist) {
+                    minDist = d;
+                }
+            }
+            return minDist;
+        }
+
+        function recalculateRouteFromCurrentPosition() {
+            if (!isRouteStarted || !selectedPoint) return;
+            const now = Date.now();
+            if (now - lastRerouteTime < 6000) return;
+            lastRerouteTime = now;
+
+            const url = `https://router.project-osrm.org/route/v1/driving/${userCoords[1]},${userCoords[0]};${selectedPoint.lng},${selectedPoint.lat}?overview=full&geometries=geojson&alternatives=false`;
+            fetch(url)
+                .then(res => res.json())
+                .then(data => {
+                    if (!isRouteStarted || !selectedPoint) return;
+                    if (data.routes && data.routes.length > 0) {
+                        const mainRoute = data.routes[0];
+                        const mainCoords = mainRoute.geometry.coordinates.map(c => [c[1], c[0]]);
+                        activeRouteCoords = mainCoords;
+
+                        if (routeOutline) map.removeLayer(routeOutline);
+                        if (routeLine) map.removeLayer(routeLine);
+                        if (altRouteLine) { map.removeLayer(altRouteLine); altRouteLine = null; }
+
+                        routeOutline = L.polyline(mainCoords, { color: '#052e16', weight: 10, opacity: 0.85 }).addTo(map);
+                        routeLine = L.polyline(mainCoords, { color: '#22c55e', weight: 6, opacity: 0.95 }).addTo(map);
+
+                        document.getElementById('cardSub').innerText = `Yeni Rota: ${formatDistanceAndDuration(mainRoute.distance, mainRoute.duration)}`;
+                        showToast("🔄 Rotadan çıkıldı, yeni rota oluşturuldu.", "amber");
+                    }
+                })
+                .catch(() => {});
         }
 
         function startGPSTracking() {
@@ -396,17 +574,43 @@
                 (position) => {
                     const lat = position.coords.latitude;
                     const lng = position.coords.longitude;
-                    const accuracy = position.coords.accuracy;
-                    const nextCoords = [lat, lng];
+                    const accuracy = typeof position.coords.accuracy === 'number' ? position.coords.accuracy : 50;
+                    const speedMps = typeof position.coords.speed === 'number' && !Number.isNaN(position.coords.speed) ? position.coords.speed : 0;
+                    const rawCoords = [lat, lng];
 
-                    if (typeof position.coords.heading === 'number' && !Number.isNaN(position.coords.heading)) {
-                        userHeadingDeg = position.coords.heading;
-                    } else if (prevCoords && map.distance(prevCoords, nextCoords) > 3) {
-                        userHeadingDeg = computeBearing(prevCoords, nextCoords);
+                    // Halihazırda sağlam GPS varken aşırı sapmalı okumaları reddet
+                    if (hasRealGPS && accuracy > 80) {
+                        const statusEl = document.getElementById('gpsStatus');
+                        statusEl.innerText = `GPS Zayıf (±${Math.round(accuracy)}m)`;
+                        statusEl.className = "text-amber-400 font-medium";
+                        return;
                     }
 
-                    prevCoords = userCoords;
-                    userCoords = nextCoords;
+                    let acceptedCoords = rawCoords;
+                    if (lastStableCoords) {
+                        const jumpDist = map.distance(lastStableCoords, rawCoords);
+                        // Dururken 4 metreden küçük zıplamaları yok say
+                        if (jumpDist < 4 && speedMps < 1.0) {
+                            acceptedCoords = lastStableCoords;
+                        }
+                    }
+
+                    const movedDist = lastStableCoords ? map.distance(lastStableCoords, acceptedCoords) : 0;
+
+                    if (typeof position.coords.heading === 'number' && !Number.isNaN(position.coords.heading) && speedMps > 1.2) {
+                        smoothHeadingUpdate(position.coords.heading, 0.35);
+                    } else if (movedDist > 6) {
+                        smoothHeadingUpdate(computeBearing(lastStableCoords, acceptedCoords), 0.35);
+                    } else if (isRouteStarted) {
+                        const routeBearing = getClosestRouteBearing(acceptedCoords);
+                        if (routeBearing !== null) {
+                            smoothHeadingUpdate(routeBearing, 0.25);
+                        }
+                    }
+
+                    lastStableCoords = acceptedCoords;
+                    userCoords = acceptedCoords;
+                    hasRealGPS = true;
 
                     const statusEl = document.getElementById('gpsStatus');
                     statusEl.innerText = `GPS Aktif (±${Math.round(accuracy)}m)`;
@@ -419,12 +623,22 @@
                         userMarker.setLatLng(userCoords);
                     }
                     updateUserMarkerVisual();
-                    hasRealGPS = true;
+
+                    evaluatePassiveDeparture(userCoords, speedMps);
+                    if (isParkModeActive) {
+                        fetchNearbyOpenParkingLots(userCoords, false);
+                    }
 
                     if (isRouteStarted && selectedPoint) {
-                        const distM = map.distance(userCoords, [selectedPoint.lat, selectedPoint.lng]);
-                        const estSec = (distM / 1000 / 50) * 3600;
-                        document.getElementById('cardSub').innerText = `Kalan: ${formatDistanceAndDuration(distM, estSec)}`;
+                        map.panTo(userCoords, { animate: true, duration: 0.4 });
+                        const offRouteDist = getDistanceToActiveRouteMeters(userCoords);
+                        if (offRouteDist > 45) {
+                            recalculateRouteFromCurrentPosition();
+                        } else {
+                            const distM = map.distance(userCoords, [selectedPoint.lat, selectedPoint.lng]);
+                            const estSec = (distM / 1000 / 50) * 3600;
+                            document.getElementById('cardSub').innerText = `Kalan: ${formatDistanceAndDuration(distM, estSec)}`;
+                        }
                     }
                 },
                 (err) => {
@@ -437,7 +651,7 @@
                         statusEl.className = "text-amber-400";
                     }
                 },
-                { enableHighAccuracy: true, maximumAge: 5000, timeout: 10000 }
+                { enableHighAccuracy: true, maximumAge: 3000, timeout: 10000 }
             );
         }
 
@@ -485,10 +699,9 @@
 
             if (isParkModeActive) {
                 const ref = selectedPoint ? [selectedPoint.lat, selectedPoint.lng] : userCoords;
-                demoSlots = generateNearbyDemoSlots(ref);
-                speakAlert("Park modu açık.");
+                fetchNearbyOpenParkingLots(ref, true);
+                speakAlert("Park modu açık. Çevredeki otoparklar ve cepler taranıyor.");
             } else {
-                demoSlots = [];
                 if (selectedPoint && !selectedPoint.isDestination) {
                     finishRoute();
                 }
@@ -509,7 +722,7 @@
                         lng: slot.lng,
                         minutes: minutes < 0 ? 0 : minutes,
                         confidence: slot.confidence,
-                        isDemo: false,
+                        isOpenLot: false,
                         isDestination: false
                     };
                 });
@@ -529,18 +742,7 @@
                 lng: userCoords[1] + (Math.random() - 0.5) * 0.0025,
                 confidence: "%96"
             };
-
-            fetch(`${SERVER_URL}/api/slots/report`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(slotData)
-            })
-            .then(res => res.json())
-            .then(() => {
-                showToast("🟢 Konumunun yakınına park yeri bildirildi!", "green");
-                speakAlert("Yakınınızda boş park yeri algılandı.");
-            })
-            .catch(() => showToast("🔴 Sunucuya bağlanılamadı!", "red"));
+            publishSlotReport(slotData, false);
         }
 
         function renderSlots() {
@@ -548,6 +750,30 @@
             if (!isParkModeActive) return;
 
             activeSlots.forEach(slot => {
+                if (slot.isOpenLot) {
+                    const lotIcon = L.divIcon({
+                        className: 'osm-lot-pin',
+                        html: `<div class="flex flex-col items-center">
+                                 <div class="bg-blue-700 text-white text-[10px] font-bold px-2 py-0.5 rounded-full shadow-lg border border-blue-300 whitespace-nowrap">🅿️ ${slot.name}</div>
+                               </div>`,
+                        iconSize: [96, 28],
+                        iconAnchor: [48, 14]
+                    });
+                    const marker = L.marker([slot.lat, slot.lng], { icon: lotIcon });
+                    marker.on('click', () => {
+                        previewPointAndRoute({
+                            id: slot.id,
+                            lat: slot.lat,
+                            lng: slot.lng,
+                            title: slot.name,
+                            sub: 'Açık Otopark • OSM Verisi',
+                            isDestination: false
+                        });
+                    });
+                    markersLayer.addLayer(marker);
+                    return;
+                }
+
                 let colorClass = slot.minutes >= 3 ? 'bg-amber-600 border-amber-300' : 'bg-green-700 border-green-300';
 
                 let customIcon = L.divIcon({
@@ -663,6 +889,7 @@
         }
 
         function clearRoutes() {
+            activeRouteCoords = [];
             if (routeLine) { map.removeLayer(routeLine); routeLine = null; }
             if (routeOutline) { map.removeLayer(routeOutline); routeOutline = null; }
             if (altRouteLine) { map.removeLayer(altRouteLine); altRouteLine = null; }
@@ -713,6 +940,7 @@
                         }
 
                         const mainCoords = mainRoute.geometry.coordinates.map(c => [c[1], c[0]]);
+                        activeRouteCoords = mainCoords;
                         routeOutline = L.polyline(mainCoords, { color: '#052e16', weight: 10, opacity: 0.85 }).addTo(map);
                         routeLine = L.polyline(mainCoords, { color: '#22c55e', weight: 6, opacity: 0.95 }).addTo(map);
 
@@ -728,12 +956,10 @@
         function startSelectedRoute() {
             if (!selectedPoint) return;
             isRouteStarted = true;
+            lastRerouteTime = Date.now();
 
-            if (routeLine) {
-                const latLngs = routeLine.getLatLngs();
-                if (latLngs && latLngs.length > 1) {
-                    userHeadingDeg = computeBearing([latLngs[0].lat, latLngs[0].lng], [latLngs[1].lat, latLngs[1].lng]);
-                }
+            if (activeRouteCoords && activeRouteCoords.length > 1) {
+                userHeadingDeg = computeBearing(activeRouteCoords[0], activeRouteCoords[1]);
             }
 
             refreshUserMarkerType();
