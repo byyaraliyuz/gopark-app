@@ -103,7 +103,20 @@
         </div>
     </div>
 
-    <!-- Sağ Dikey Kontrol Sütunu: +, −, (geniş boşluk), Ok Tuşu, (boşluk), Trafik Tabelası (P) -->
+    <!-- Aktif Rota Sıradaki Manevra Bannerı -->
+    <div id="maneuverBanner" class="fixed top-2.5 left-2.5 right-2.5 z-30 max-w-xl mx-auto hidden">
+        <div class="bg-zinc-950/95 backdrop-blur-md border border-emerald-400/40 rounded-2xl px-3.5 py-2.5 shadow-2xl flex items-center gap-3">
+            <div id="maneuverArrowBox" class="w-11 h-11 rounded-xl bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-2xl font-black flex items-center justify-center shrink-0">
+                ➤
+            </div>
+            <div class="min-w-0 flex-1">
+                <p id="maneuverDistText" class="text-sm font-extrabold text-emerald-300 truncate">---</p>
+                <p id="maneuverInstText" class="text-xs text-gray-200 truncate">Rota yönlendirmesi hazırlanıyor...</p>
+            </div>
+        </div>
+    </div>
+
+    <!-- Sağ Dikey Kontrol Sütunu -->
     <div class="fixed right-3.5 top-1/2 -translate-y-1/2 z-20 flex flex-col items-center">
         <button onclick="map.zoomIn()" aria-label="Yakınlaştır" class="w-11 h-11 rounded-2xl bg-zinc-900/95 hover:bg-zinc-800 active:scale-95 border border-white/15 shadow-xl text-base font-bold flex items-center justify-center">
             +
@@ -112,12 +125,10 @@
             −
         </button>
 
-        <!-- Kalın Hatlı Yukarı Ok Tuşu -->
         <button id="navArrowBtn" onclick="focusAndZoomToUser()" title="Konuma Yakınlaş" aria-label="Konuma Yakınlaş" class="mt-9 w-11 h-11 rounded-full bg-zinc-900/95 hover:bg-zinc-800 text-sky-400 border border-white/20 shadow-2xl flex items-center justify-center active:scale-95 transition-all">
             <span class="-rotate-90 text-xl font-black leading-none select-none">➤</span>
         </button>
 
-        <!-- Trafik Tabelası Tarzı Park Modu Butonu -->
         <button id="parkModeBtn" onclick="toggleParkMode()" aria-label="Park Modu" class="mt-5 flex flex-col items-center gap-1 active:scale-95 transition-all select-none">
             <div id="parkSignCircle" class="relative w-14 h-14 rounded-full bg-zinc-900/95 border-2 border-amber-400 shadow-2xl flex items-center justify-center overflow-hidden transition-all">
                 <span id="parkSignLetter" class="text-3xl font-black text-amber-400 leading-none">P</span>
@@ -131,7 +142,6 @@
 
     <!-- Alt Bölge: Seçili Adres/Rota Kartı + Arama Kutusu -->
     <div class="fixed bottom-0 left-0 right-0 z-20 p-2.5 flex flex-col gap-2 max-w-xl mx-auto pointer-events-none">
-        <!-- Seçili Adres veya Park Yeri Kartı (Altta Kalır) -->
         <div id="routeCard" class="pointer-events-auto bg-zinc-900/95 backdrop-blur-md border border-white/15 p-3.5 rounded-3xl shadow-2xl hidden">
             <div class="flex items-center justify-between gap-2">
                 <div class="min-w-0">
@@ -149,15 +159,14 @@
             </div>
         </div>
 
-        <!-- Arama Sonuçları Listesi -->
         <div id="searchResultsBox" class="pointer-events-auto bg-zinc-900/95 backdrop-blur-md rounded-2xl border border-white/15 shadow-2xl max-h-44 overflow-y-auto hidden divide-y divide-white/10"></div>
 
-        <!-- Alt Arama ve Sesli Komut Çubuğu -->
         <div id="searchBarContainer" class="pointer-events-auto bg-zinc-900/95 backdrop-blur-md p-2 rounded-2xl border border-white/15 shadow-2xl flex items-center gap-1.5">
             <input
                 id="searchInput"
                 type="text"
                 placeholder="Gideceğiniz adresi yazın veya sesle söyleyin..."
+                oninput="handleSearchTyping()"
                 onkeydown="if(event.key==='Enter') searchDestination()"
                 class="flex-1 min-w-0 bg-zinc-800/90 text-white placeholder-gray-400 text-xs sm:text-sm px-3 py-2 rounded-xl border border-white/10 focus:outline-none focus:border-emerald-400"
             />
@@ -196,16 +205,18 @@
         let isRouteStarted = false;
         let isDarkMap = false;
 
-        // Rota ve canlı takip durumları
+        // Rota ve manevra durumları
         let activeRouteCoords = [];
+        let activeRouteSteps = [];
         let lastRerouteTime = 0;
+        let lastSpokenKey = '';
+        let searchDebounceTimer = null;
 
-        // Pasif çıkış algılama durumları
+        // Pasif çıkış algılama (ışıkta dur-kalk sahte tetiklemesini önlemek için en az 3 dk bekleme)
         let stationaryAnchor = null;
         let stationarySince = null;
         let lastAutoDepartureTime = 0;
 
-        // Parmakla serbest döndürme açısı
         let mapRotationDeg = 0;
         let touchStartAngle = null;
         let touchStartRotation = 0;
@@ -216,7 +227,6 @@
         let altRouteLine = null;
         let userMarker = null;
 
-        // Uygulama açılışında Park Modu KAPALI başlar
         let isParkModeActive = false;
         let serverSlots = [];
         let localDetectedSlots = [];
@@ -259,7 +269,7 @@
 
         function formatDistance(meters) {
             if (meters < 1000) {
-                return `${Math.round(meters)} m`;
+                return `${Math.max(10, Math.round(meters / 10) * 10)} m`;
             }
             const km = meters / 1000;
             if (km < 10) {
@@ -290,10 +300,10 @@
             return ((toDeg - fromDeg + 540) % 360) - 180;
         }
 
-        function smoothHeadingUpdate(targetDeg, alpha = 0.35) {
+        function smoothHeadingUpdate(targetDeg, alpha = 0.4) {
             const cleanTarget = normalizeAngle(targetDeg);
             const delta = shortestAngleDelta(userHeadingDeg, cleanTarget);
-            if (Math.abs(delta) < 3) return;
+            if (Math.abs(delta) < 2) return;
             userHeadingDeg = normalizeAngle(userHeadingDeg + delta * alpha);
             updateUserMarkerVisual();
         }
@@ -321,7 +331,7 @@
                     className: 'user-nav-arrow-pin',
                     html: `
                         <div class="w-12 h-12 flex items-center justify-center pointer-events-none">
-                            <div id="userNavArrowIndicator" class="nav-arrow-only flex items-center justify-center transition-transform duration-150">
+                            <div id="userNavArrowIndicator" class="nav-arrow-only flex items-center justify-center">
                                 <span class="-rotate-90 text-4xl font-black leading-none select-none">➤</span>
                             </div>
                         </div>
@@ -346,7 +356,7 @@
 
         function updateUserMarkerVisual() {
             if (!userMarker) return;
-            const relativeDeg = userHeadingDeg + mapRotationDeg;
+            const relativeDeg = normalizeAngle(userHeadingDeg + mapRotationDeg);
 
             if (isRouteStarted) {
                 const arrowEl = document.getElementById('userNavArrowIndicator');
@@ -403,12 +413,12 @@
         }
 
         function fetchNearbyOpenParkingLots(center = userCoords, force = false) {
-            if (!force && lastOsmQueryCoords && map.distance(lastOsmQueryCoords, center) < 400) {
+            if (!force && lastOsmQueryCoords && map.distance(lastOsmQueryCoords, center) < 450) {
                 return;
             }
             lastOsmQueryCoords = [center[0], center[1]];
 
-            const query = `[out:json][timeout:10];(node["amenity"="parking"](around:1200,${center[0]},${center[1]});way["amenity"="parking"](around:1200,${center[0]},${center[1]}););out center 25;`;
+            const query = `[out:json][timeout:8];(node["amenity"="parking"](around:1500,${center[0]},${center[1]});way["amenity"="parking"](around:1500,${center[0]},${center[1]}););out center 25;`;
             const url = `https://overpass-api.de/api/interpreter?data=${encodeURIComponent(query)}`;
 
             fetch(url)
@@ -484,13 +494,12 @@
             const distFromAnchor = map.distance(stationaryAnchor, nextCoords);
             const dwellSec = (now - stationarySince) / 1000;
 
-            if (distFromAnchor <= 16) {
-                // Hareketsiz / park halinde bekleniyor
+            if (distFromAnchor <= 15) {
                 return;
             }
 
-            // Daha önce en az 40 sn sabit durulduysa ve şimdi > 25 m uzaklaşıldıysa çıkış algıla
-            if (dwellSec >= 40 && distFromAnchor > 25 && speedMps > 2.2 && (now - lastAutoDepartureTime) > 120000) {
+            // Trafik ışığı dur-kalklarını elemek için en az 3 dakika (180 sn) sabit kalma ve > 35 m uzaklaşma şartı
+            if (dwellSec >= 180 && distFromAnchor > 35 && speedMps > 3.0 && (now - lastAutoDepartureTime) > 180000) {
                 lastAutoDepartureTime = now;
                 const departedSpot = [stationaryAnchor[0], stationaryAnchor[1]];
                 stationaryAnchor = nextCoords;
@@ -507,8 +516,8 @@
             }
         }
 
-        function getClosestRouteBearing(coords) {
-            if (!activeRouteCoords || activeRouteCoords.length < 2) return null;
+        function getClosestRouteIndex(coords) {
+            if (!activeRouteCoords || activeRouteCoords.length === 0) return -1;
             let bestIdx = 0;
             let bestDist = Infinity;
             for (let i = 0; i < activeRouteCoords.length; i++) {
@@ -518,21 +527,116 @@
                     bestIdx = i;
                 }
             }
-            const nextIdx = Math.min(activeRouteCoords.length - 1, bestIdx + 2);
-            if (nextIdx === bestIdx) return null;
-            return computeBearing(activeRouteCoords[bestIdx], activeRouteCoords[nextIdx]);
+            return bestIdx;
         }
 
-        function getDistanceToActiveRouteMeters(coords) {
-            if (!activeRouteCoords || activeRouteCoords.length === 0) return 0;
-            let minDist = Infinity;
-            for (let i = 0; i < activeRouteCoords.length; i++) {
-                const d = map.distance(coords, activeRouteCoords[i]);
-                if (d < minDist) {
-                    minDist = d;
+        function snapOrTrimRouteToPosition(coords) {
+            if (!activeRouteCoords || activeRouteCoords.length < 2) return coords;
+            const idx = getClosestRouteIndex(coords);
+            const distToLine = map.distance(coords, activeRouteCoords[idx]);
+
+            // 30 m içindeyse rotanın ilerleyen kısmını kırpıp akıcı takip sağla
+            if (distToLine <= 30 && idx > 0) {
+                activeRouteCoords = activeRouteCoords.slice(idx);
+                if (routeLine && activeRouteCoords.length > 1) {
+                    routeLine.setLatLngs(activeRouteCoords);
+                }
+                if (routeOutline && activeRouteCoords.length > 1) {
+                    routeOutline.setLatLngs(activeRouteCoords);
+                }
+                if (distToLine <= 16) {
+                    return activeRouteCoords[0];
                 }
             }
-            return minDist;
+            return coords;
+        }
+
+        function getClosestRouteBearing(coords) {
+            if (!activeRouteCoords || activeRouteCoords.length < 2) return null;
+            const idx = getClosestRouteIndex(coords);
+            if (idx < 0) return null;
+            const nextIdx = Math.min(activeRouteCoords.length - 1, idx + 2);
+            if (nextIdx === idx) return null;
+            return computeBearing(activeRouteCoords[idx], activeRouteCoords[nextIdx]);
+        }
+
+        function describeManeuver(step) {
+            const type = step?.maneuver?.type || '';
+            const mod = step?.maneuver?.modifier || '';
+            const street = step?.name ? ` (${step.name})` : '';
+
+            if (type === 'arrive') {
+                return { icon: '🏁', text: `Hedefe ulaştınız${street}` };
+            }
+            if (mod.includes('sharp left')) {
+                return { icon: '↰', text: `Keskin sola dönün${street}` };
+            }
+            if (mod.includes('sharp right')) {
+                return { icon: '↱', text: `Keskin sağa dönün${street}` };
+            }
+            if (mod.includes('left')) {
+                return { icon: '⬅', text: `Sola dönün${street}` };
+            }
+            if (mod.includes('right')) {
+                return { icon: '➡', text: `Sağa dönün${street}` };
+            }
+            if (mod.includes('slight left')) {
+                return { icon: '↖', text: `Hafif sola devam edin${street}` };
+            }
+            if (mod.includes('slight right')) {
+                return { icon: '↗', text: `Hafif sağa devam edin${street}` };
+            }
+            if (type === 'roundabout' || type === 'rotary') {
+                return { icon: '⟳', text: `Kavşağa girin${street}` };
+            }
+            return { icon: '⬆', text: `Düz devam edin${street}` };
+        }
+
+        function updateManeuverGuidance(currentCoords) {
+            const banner = document.getElementById('maneuverBanner');
+            if (!isRouteStarted || !activeRouteSteps || activeRouteSteps.length === 0) {
+                banner.classList.add('hidden');
+                return;
+            }
+
+            // İlk sıradaki yaklaşan manevrayı seç
+            let targetStep = activeRouteSteps[0];
+            for (let i = 0; i < activeRouteSteps.length; i++) {
+                const loc = activeRouteSteps[i]?.maneuver?.location;
+                if (!loc) continue;
+                const d = map.distance(currentCoords, [loc[1], loc[0]]);
+                if (d > 12 || i === activeRouteSteps.length - 1) {
+                    targetStep = activeRouteSteps[i];
+                    break;
+                }
+            }
+
+            const loc = targetStep?.maneuver?.location;
+            const distToManeuver = loc
+                ? map.distance(currentCoords, [loc[1], loc[0]])
+                : (targetStep?.distance || 0);
+
+            const info = describeManeuver(targetStep);
+            document.getElementById('maneuverArrowBox').innerText = info.icon;
+            document.getElementById('maneuverDistText').innerText = `${formatDistance(distToManeuver)} sonra`;
+            document.getElementById('maneuverInstText').innerText = info.text;
+            banner.classList.remove('hidden');
+
+            // 250 m ve 80 m kala sesli yönlendirme
+            const cleanPhrase = info.text.replace(/\(.*?\)/g, '').trim();
+            if (distToManeuver <= 260 && distToManeuver > 110) {
+                const key = `250-${cleanPhrase}`;
+                if (lastSpokenKey !== key) {
+                    lastSpokenKey = key;
+                    speakAlert(`250 metre sonra ${cleanPhrase}`);
+                }
+            } else if (distToManeuver <= 90) {
+                const key = `80-${cleanPhrase}`;
+                if (lastSpokenKey !== key) {
+                    lastSpokenKey = key;
+                    speakAlert(`${Math.max(20, Math.round(distToManeuver / 10) * 10)} metre sonra ${cleanPhrase}`);
+                }
+            }
         }
 
         function recalculateRouteFromCurrentPosition() {
@@ -541,7 +645,7 @@
             if (now - lastRerouteTime < 6000) return;
             lastRerouteTime = now;
 
-            const url = `https://router.project-osrm.org/route/v1/driving/${userCoords[1]},${userCoords[0]};${selectedPoint.lng},${selectedPoint.lat}?overview=full&geometries=geojson&alternatives=false`;
+            const url = `https://router.project-osrm.org/route/v1/driving/${userCoords[1]},${userCoords[0]};${selectedPoint.lng},${selectedPoint.lat}?overview=full&geometries=geojson&steps=true&alternatives=false`;
             fetch(url)
                 .then(res => res.json())
                 .then(data => {
@@ -550,6 +654,8 @@
                         const mainRoute = data.routes[0];
                         const mainCoords = mainRoute.geometry.coordinates.map(c => [c[1], c[0]]);
                         activeRouteCoords = mainCoords;
+                        activeRouteSteps = mainRoute.legs?.[0]?.steps || [];
+                        lastSpokenKey = '';
 
                         if (routeOutline) map.removeLayer(routeOutline);
                         if (routeLine) map.removeLayer(routeLine);
@@ -559,6 +665,7 @@
                         routeLine = L.polyline(mainCoords, { color: '#22c55e', weight: 6, opacity: 0.95 }).addTo(map);
 
                         document.getElementById('cardSub').innerText = `Yeni Rota: ${formatDistanceAndDuration(mainRoute.distance, mainRoute.duration)}`;
+                        updateManeuverGuidance(userCoords);
                         showToast("🔄 Rotadan çıkıldı, yeni rota oluşturuldu.", "amber");
                     }
                 })
@@ -578,7 +685,6 @@
                     const speedMps = typeof position.coords.speed === 'number' && !Number.isNaN(position.coords.speed) ? position.coords.speed : 0;
                     const rawCoords = [lat, lng];
 
-                    // Halihazırda sağlam GPS varken aşırı sapmalı okumaları reddet
                     if (hasRealGPS && accuracy > 80) {
                         const statusEl = document.getElementById('gpsStatus');
                         statusEl.innerText = `GPS Zayıf (±${Math.round(accuracy)}m)`;
@@ -589,23 +695,28 @@
                     let acceptedCoords = rawCoords;
                     if (lastStableCoords) {
                         const jumpDist = map.distance(lastStableCoords, rawCoords);
-                        // Dururken 4 metreden küçük zıplamaları yok say
                         if (jumpDist < 4 && speedMps < 1.0) {
                             acceptedCoords = lastStableCoords;
                         }
                     }
 
+                    if (isRouteStarted) {
+                        acceptedCoords = snapOrTrimRouteToPosition(acceptedCoords);
+                    }
+
                     const movedDist = lastStableCoords ? map.distance(lastStableCoords, acceptedCoords) : 0;
 
-                    if (typeof position.coords.heading === 'number' && !Number.isNaN(position.coords.heading) && speedMps > 1.2) {
+                    if (isRouteStarted) {
+                        const routeBearing = getClosestRouteBearing(acceptedCoords);
+                        if (routeBearing !== null) {
+                            smoothHeadingUpdate(routeBearing, 0.45);
+                        } else if (movedDist > 5) {
+                            smoothHeadingUpdate(computeBearing(lastStableCoords, acceptedCoords), 0.35);
+                        }
+                    } else if (typeof position.coords.heading === 'number' && !Number.isNaN(position.coords.heading) && speedMps > 1.2) {
                         smoothHeadingUpdate(position.coords.heading, 0.35);
                     } else if (movedDist > 6) {
                         smoothHeadingUpdate(computeBearing(lastStableCoords, acceptedCoords), 0.35);
-                    } else if (isRouteStarted) {
-                        const routeBearing = getClosestRouteBearing(acceptedCoords);
-                        if (routeBearing !== null) {
-                            smoothHeadingUpdate(routeBearing, 0.25);
-                        }
                     }
 
                     lastStableCoords = acceptedCoords;
@@ -630,9 +741,12 @@
                     }
 
                     if (isRouteStarted && selectedPoint) {
-                        map.panTo(userCoords, { animate: true, duration: 0.4 });
-                        const offRouteDist = getDistanceToActiveRouteMeters(userCoords);
-                        if (offRouteDist > 45) {
+                        map.panTo(userCoords, { animate: true, duration: 0.35 });
+                        updateManeuverGuidance(userCoords);
+
+                        const closestIdx = getClosestRouteIndex(userCoords);
+                        const offRouteDist = closestIdx >= 0 ? map.distance(userCoords, activeRouteCoords[closestIdx]) : 0;
+                        if (offRouteDist > 50) {
                             recalculateRouteFromCurrentPosition();
                         } else {
                             const distM = map.distance(userCoords, [selectedPoint.lat, selectedPoint.lng]);
@@ -766,7 +880,7 @@
                             lat: slot.lat,
                             lng: slot.lng,
                             title: slot.name,
-                            sub: 'Açık Otopark • OSM Verisi',
+                            sub: 'Açık Otopark',
                             isDestination: false
                         });
                     });
@@ -801,6 +915,20 @@
             });
         }
 
+        function handleSearchTyping() {
+            if (searchDebounceTimer) {
+                clearTimeout(searchDebounceTimer);
+            }
+            const val = document.getElementById('searchInput').value.trim();
+            if (val.length < 3) {
+                document.getElementById('searchResultsBox').classList.add('hidden');
+                return;
+            }
+            searchDebounceTimer = setTimeout(() => {
+                searchDestination(val);
+            }, 400);
+        }
+
         function searchDestination(overrideQuery) {
             const inputEl = document.getElementById('searchInput');
             const query = (typeof overrideQuery === 'string' ? overrideQuery : inputEl.value).trim();
@@ -813,7 +941,7 @@
             resultsBox.innerHTML = `<div class="p-2.5 text-xs text-gray-300">Aranıyor...</div>`;
             resultsBox.classList.remove('hidden');
 
-            const url = `https://nominatim.openstreetmap.org/search?format=json&limit=4&accept-language=tr&q=${encodeURIComponent(query)}`;
+            const url = `https://nominatim.openstreetmap.org/search?format=json&limit=5&accept-language=tr&q=${encodeURIComponent(query)}`;
             fetch(url)
                 .then(res => res.json())
                 .then(items => {
@@ -833,6 +961,7 @@
                             <span class="text-[10px] text-gray-400 truncate">${item.display_name}</span>
                         `;
                         row.onclick = () => {
+                            inputEl.value = title;
                             resultsBox.classList.add('hidden');
                             previewPointAndRoute({
                                 id: 'dest-' + Date.now(),
@@ -890,9 +1019,23 @@
 
         function clearRoutes() {
             activeRouteCoords = [];
+            activeRouteSteps = [];
+            lastSpokenKey = '';
+            document.getElementById('maneuverBanner').classList.add('hidden');
             if (routeLine) { map.removeLayer(routeLine); routeLine = null; }
             if (routeOutline) { map.removeLayer(routeOutline); routeOutline = null; }
             if (altRouteLine) { map.removeLayer(altRouteLine); altRouteLine = null; }
+        }
+
+        function fitRouteBoundsCleanly(bounds) {
+            if (!bounds || !bounds.isValid()) return;
+            map.invalidateSize();
+            map.fitBounds(bounds, {
+                paddingTopLeft: [45, 135],
+                paddingBottomRight: [65, 185],
+                maxZoom: 16,
+                animate: true
+            });
         }
 
         function previewPointAndRoute(point) {
@@ -926,7 +1069,10 @@
             document.getElementById('cardStartRow').classList.remove('hidden');
             document.getElementById('routeCard').classList.remove('hidden');
 
-            const url = `https://router.project-osrm.org/route/v1/driving/${userCoords[1]},${userCoords[0]};${point.lng},${point.lat}?overview=full&geometries=geojson&alternatives=true`;
+            const fallbackBounds = L.latLngBounds([userCoords, [point.lat, point.lng]]);
+            fitRouteBoundsCleanly(fallbackBounds);
+
+            const url = `https://router.project-osrm.org/route/v1/driving/${userCoords[1]},${userCoords[0]};${point.lng},${point.lat}?overview=full&geometries=geojson&steps=true&alternatives=true`;
             fetch(url)
                 .then(res => res.json())
                 .then(data => {
@@ -936,18 +1082,20 @@
 
                         if (data.routes.length > 1) {
                             const altCoords = data.routes[1].geometry.coordinates.map(c => [c[1], c[0]]);
-                            altRouteLine = L.polyline(altCoords, { color: '#94a3b8', weight: 5, opacity: 0.75, dashArray: '6,8' }).addTo(map);
+                            altRouteLine = L.polyline(altCoords, { color: '#38bdf8', weight: 5, opacity: 0.75, dashArray: '7,8' }).addTo(map);
                         }
 
                         const mainCoords = mainRoute.geometry.coordinates.map(c => [c[1], c[0]]);
                         activeRouteCoords = mainCoords;
+                        activeRouteSteps = mainRoute.legs?.[0]?.steps || [];
+
                         routeOutline = L.polyline(mainCoords, { color: '#052e16', weight: 10, opacity: 0.85 }).addTo(map);
                         routeLine = L.polyline(mainCoords, { color: '#22c55e', weight: 6, opacity: 0.95 }).addTo(map);
 
                         const bounds = altRouteLine
                             ? routeLine.getBounds().extend(altRouteLine.getBounds())
                             : routeLine.getBounds();
-                        map.fitBounds(bounds, { padding: [90, 90] });
+                        fitRouteBoundsCleanly(bounds);
                     }
                 })
                 .catch(() => showToast("⚠️ Rota çizilemedi.", "red"));
@@ -957,6 +1105,7 @@
             if (!selectedPoint) return;
             isRouteStarted = true;
             lastRerouteTime = Date.now();
+            lastSpokenKey = '';
 
             if (activeRouteCoords && activeRouteCoords.length > 1) {
                 userHeadingDeg = computeBearing(activeRouteCoords[0], activeRouteCoords[1]);
@@ -971,7 +1120,8 @@
             const estSec = (distM / 1000 / 50) * 3600;
             document.getElementById('cardSub').innerText = `Kalan: ${formatDistanceAndDuration(distM, estSec)}`;
 
-            map.flyTo(userCoords, 19, { duration: 0.6 });
+            updateManeuverGuidance(userCoords);
+            map.flyTo(userCoords, 18, { duration: 0.6 });
             speakAlert("Rota başlatıldı.");
         }
 
